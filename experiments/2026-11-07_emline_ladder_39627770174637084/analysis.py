@@ -118,6 +118,7 @@ for s, p in pred.items():
     p["chi"] = np.where(p["mask"], p["chi_ml"], np.nan)
 
 # %% model ladder, as 2026-11-01_poco_repeats/ladder_plot.py
+FS = 16  # every label, tick label and legend entry
 top = max(
     s for s in pred if s >= 3 and s in FIG_STEPS
 )  # newest figure step on 3320-9000 A (8: recoadd)
@@ -134,9 +135,9 @@ ax[0].plot(rest, data, color="0.6", lw=0.6, label="DESI Spectrum")
 ax[0].plot(rest, med, color="k", lw=0.5, label="Median Filter")
 ax[0].plot(rest, np.where(p["mask"], flam(p["wave"], p["spec_ml"]), np.nan), color=FIG_STEPS[top][2],
            lw=0.9, label="Model Fit")  # fmt: skip
-ax[0].set_ylim(bottom=0)
-ax[0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ erg s$^{-1}$ cm$^{-2}$ $\AA^{-1}$]", fontsize=14)
-ax[0].legend(frameon=False, fontsize=16, loc="lower center", bbox_to_anchor=(0.5, 1.12), ncol=3)
+ax[0].set_ylim(0, np.nanpercentile(data, 99.5))  # strongest lines run off the top
+ax[0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ erg s$^{-1}$ cm$^{-2}$ $\AA^{-1}$]", fontsize=FS)
+ax[0].legend(frameon=False, fontsize=FS, loc="lower center", bbox_to_anchor=(0.5, 1.27), ncol=3)
 for a, (s, (_, label, colour)) in zip(ax[1:], FIG_STEPS.items(), strict=True):
     if s in pred:
         a.plot(pred[s]["rest"], pred[s]["chi"], color=colour, lw=0.5)
@@ -149,8 +150,9 @@ for a, (s, (_, label, colour)) in zip(ax[1:], FIG_STEPS.items(), strict=True):
         a.axhline(h, color="0.3", ls="--", lw=1)
     a.axhline(0, color="0.3", lw=0.6)
     a.set_ylim(-5, 5)
-    a.set_ylabel(r"$\chi$", fontsize=14)
-    a.text(0.01, 0.93, label, transform=a.transAxes, ha="left", va="top", fontsize=11,
+    a.set_yticks([-4, -2, 0, 2, 4])
+    a.set_ylabel(r"$\chi$", fontsize=FS)
+    a.text(0.01, 0.93, label, transform=a.transAxes, ha="left", va="top", fontsize=FS,
            bbox=dict(facecolor="white", edgecolor=colour, boxstyle="round,pad=0.25"))  # fmt: skip
 ax[-1].set_xlim(lo, hi)
 # Emission lines: a short blue tick at the top of the spectrum panel per line (vacuum rest
@@ -173,7 +175,7 @@ for name, (mid, waves) in EMLINES.items():
     for w in waves:
         ax[0].axvline(w, ymin=0.96, ymax=1.0, color="tab:blue", lw=1.2)
     if lo < mid < hi:
-        ax[0].text(mid, 1.01, name, transform=ax[0].get_xaxis_transform(), rotation=90, fontsize=9,
+        ax[0].text(mid, 1.01, name, transform=ax[0].get_xaxis_transform(), rotation=90, fontsize=FS,
                    ha="center", va="bottom", color="tab:blue")  # fmt: skip
 ins = ax[0].inset_axes([0.885, 0.64, 0.11, 0.34])
 img = ladder.cutout(TID)
@@ -181,7 +183,9 @@ ins.imshow(img, origin="upper")
 c = ((img.width - 1) / 2, (img.height - 1) / 2)
 ins.add_patch(Circle(c, 0.5 * ladder.FIBRE_DIAM / ladder.PIXSCALE, fill=False, ec="lime", lw=1.0))
 ins.set_axis_off()
-ax[-1].set_xlabel(r"rest wavelength [$\AA$]", fontsize=14)
+ax[-1].set_xlabel(r"rest wavelength [$\AA$]", fontsize=FS)
+for a in ax:
+    a.tick_params(labelsize=FS)
 fig.savefig(OUT / "ladder.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
 
@@ -282,8 +286,9 @@ if 5 in pred:
 # %% corners of steps 1 and 4, and 7 and 8: gas, and stars and dust; 68 and 95% contours
 # Gas uses the weighted chain. Stars and dust use the 1000 draws of mfrac.py, which carry the
 # surviving mass. Grey dashed lines are prior edges inside the plotted range, black lines catalog
-# masses as catalogued (FastSpecFit v4.0 dashed, CIGALE v1.2 dotted). The fits assume WMAP9, CIGALE
-# H0 = 70.4. FastSpecFit's data model says h = 1, but its masses match CIGALE's to a median of
+# masses as catalogued (FastSpecFit v4.0 dashed, CIGALE v1.2 dotted). In the 1D mass panel CIGALE is a
+# Gaussian of LOGM and LOGM_ERR, with the probability per bin of the histograms, and the mass range
+# covers its 2 sigma. The fits assume WMAP9, CIGALE H0 = 70.4. FastSpecFit's data model says h = 1, but its masses match CIGALE's to a median of
 # 0.00 dex over the SV3 bright sample, so its h convention is unresolved.
 CORNER_STEPS = ((1, 4), (7, 8))
 GAS = {
@@ -304,9 +309,11 @@ with fits.open(PATHS["DATA"] / "fastspecfit_v4.0" / "fastspec-iron-sv3-bright.fi
     m_fsf = float(d["LOGMSTAR"][d["TARGETID"] == TID][0])
 with fits.open(PATHS["DATA"] / "cigale_dr1" / "IronPhysProp_v1.2.fits", memmap=True) as h:
     d = h[1].data
-    m_cig = float(d["LOGM"][(d["TARGETID"] == TID) & (d["PROGRAM"] == "bright")][0])
+    row = (d["TARGETID"] == TID) & (d["PROGRAM"] == "bright")
+    m_cig, m_cig_err = float(d["LOGM"][row][0]), float(d["LOGM_ERR"][row][0])
 CATALOG = {"FastSpecFit": (m_fsf, "--"), "CIGALE": (m_cig, ":")}
-print(f"catalog masses: FastSpecFit {m_fsf:.3f}, CIGALE {m_cig:.3f}")
+N_BINS = 30
+print(f"catalog masses: FastSpecFit {m_fsf:.3f}, CIGALE {m_cig:.3f} +- {m_cig_err:.3f}")
 cont_model, cont_tmpl = build_continuum_model(z)
 _, prior_tmpl = build_full_cue_model(cont_tmpl, cont_model.theta, cont_model)
 
@@ -332,55 +339,97 @@ def corner_samples(s, names):
     return np.column_stack(cols), np.full(len(mf["index"]), 1 / len(mf["index"]))
 
 
-for group, names in (("gas", GAS), ("stars_dust", STARS)):
+def draw_corner(fig, names, pair, label_size=10, labelpad=0.0):
+    """Draw the corner of ``names`` for the two steps in ``pair`` into ``fig``.
+
+    Returns True if a prior edge falls inside the plotted range. ``fig`` may be a subfigure.
+    """
+    samp = {s: corner_samples(s, list(names)) for s in pair}
+    ranges = []
+    for j, n in enumerate(names):
+        lo = min(wquantile(x[:, j], w, 0.001) for x, w in samp.values())
+        hi = max(wquantile(x[:, j], w, 0.999) for x, w in samp.values())
+        if n == "logmass_surv":
+            masses = [v for v, _ in CATALOG.values()]
+            masses += [m_cig - 2 * m_cig_err, m_cig + 2 * m_cig_err]
+            lo, hi = min(lo, *masses), max(hi, *masses)
+        ranges.append((lo - 0.1 * (hi - lo), hi + 0.1 * (hi - lo)))
+    for s in pair:
+        x, w = samp[s]
+        corner.corner(x, weights=w, range=ranges, labels=list(names.values()),
+                      color=FIG_STEPS[s][2], fig=fig, bins=N_BINS, smooth=1.0, smooth1d=1.0,
+                      levels=(0.68, 0.95), fill_contours=True, plot_datapoints=False,
+                      plot_density=False, max_n_ticks=3,
+                      labelpad=labelpad, label_kwargs={"fontsize": label_size})  # fmt: skip
+    k = len(names)
+    axes = np.array(fig.axes).reshape(k, k)
+    for i in range(k):
+        axes[i, i].relim()
+        axes[i, i].autoscale(axis="y")
+        axes[i, i].set_ylim(bottom=0)
+    edge_drawn = False
+    for j, n in enumerate(names):
+        marks = [(e, "0.5", "--") for e in prior_edges(n) if ranges[j][0] < e < ranges[j][1]]
+        edge_drawn |= bool(marks)
+        if n == "logmass_surv":
+            marks += [(v, "k", ls) for v, ls in CATALOG.values()]
+            x = np.linspace(*ranges[j], 400)
+            width = (ranges[j][1] - ranges[j][0]) / N_BINS
+            pdf = np.exp(-0.5 * ((x - m_cig) / m_cig_err) ** 2) / (m_cig_err * np.sqrt(2 * np.pi))
+            axes[j, j].plot(x, width * pdf, color="k", ls=CATALOG["CIGALE"][1], lw=0.8)
+        for v, colour, ls in marks:
+            for i in range(j, k):
+                if i == j and n == "logmass_surv" and v == m_cig:
+                    continue  # the Gaussian above stands for CIGALE here
+                axes[i, j].axvline(v, color=colour, ls=ls, lw=0.8)
+            for c in range(j):
+                axes[j, c].axhline(v, color=colour, ls=ls, lw=0.8)
+    return edge_drawn
+
+
+GROUPS = (("gas", GAS), ("stars_dust", STARS))
+have_mfrac = all((OUT / STEPS[s][0] / "mfrac.npz").exists() for p in CORNER_STEPS for s in p)
+for group, names in GROUPS:
     for pair in CORNER_STEPS:
-        if group == "stars_dust" and not all(
-            (OUT / STEPS[s][0] / "mfrac.npz").exists() for s in pair
-        ):
+        if group == "stars_dust" and not have_mfrac:
             print(f"corner {group} {pair}: no mfrac.npz yet, run mfrac.py")
             continue
-        samp = {s: corner_samples(s, list(names)) for s in pair}
-        ranges = []
-        for j, n in enumerate(names):
-            lo = min(wquantile(x[:, j], w, 0.001) for x, w in samp.values())
-            hi = max(wquantile(x[:, j], w, 0.999) for x, w in samp.values())
-            if n == "logmass_surv":
-                masses = [v for v, _ in CATALOG.values()]
-                lo, hi = min(lo, *masses), max(hi, *masses)
-            ranges.append((lo - 0.1 * (hi - lo), hi + 0.1 * (hi - lo)))
-        fig = None
-        for s in pair:
-            x, w = samp[s]
-            fig = corner.corner(x, weights=w, range=ranges, labels=list(names.values()),
-                                color=FIG_STEPS[s][2], fig=fig, bins=30, smooth=1.0, smooth1d=1.0,
-                                levels=(0.68, 0.95), fill_contours=True, plot_datapoints=False,
-                                plot_density=False, max_n_ticks=3,
-                                label_kwargs={"fontsize": 10})  # fmt: skip
-        k = len(names)
-        axes = np.array(fig.axes).reshape(k, k)
-        for i in range(k):
-            axes[i, i].relim()
-            axes[i, i].autoscale(axis="y")
-            axes[i, i].set_ylim(bottom=0)
+        fig = plt.figure()
+        edge_drawn = draw_corner(fig, names, pair)
         handles = [Patch(color=FIG_STEPS[s][2], label=FIG_STEPS[s][1]) for s in pair]
-        edge_drawn = False
-        for j, n in enumerate(names):
-            marks = [(e, "0.5", "--") for e in prior_edges(n) if ranges[j][0] < e < ranges[j][1]]
-            edge_drawn |= bool(marks)
-            if n == "logmass_surv":
-                marks += [(v, "k", ls) for v, ls in CATALOG.values()]
-            for v, colour, ls in marks:
-                for i in range(j, k):
-                    axes[i, j].axvline(v, color=colour, ls=ls, lw=0.8)
-                for c in range(j):
-                    axes[j, c].axhline(v, color=colour, ls=ls, lw=0.8)
         if edge_drawn:
             handles.append(Line2D([], [], color="0.5", ls="--", lw=0.8, label="prior edge"))
         if group == "stars_dust":
             handles += [Line2D([], [], color="k", ls=ls, lw=0.8, label=f"{name} mass")
                         for name, (_, ls) in CATALOG.items()]  # fmt: skip
+        k = len(names)
         fig.set_size_inches(1.1 * k + 0.6, 1.1 * k + 0.6)
         fig.legend(handles=handles, loc="upper right", frameon=False, fontsize=9)
         fig.savefig(OUT / f"corner_{group}_{pair[0]}_{pair[1]}.png", dpi=150, bbox_inches="tight")
         plt.close(fig)
         print(f"wrote corner_{group}_{pair[0]}_{pair[1]}.png")
+
+# %% the four corners in one full-width figure with one legend (gas on top, stars and dust below)
+if have_mfrac:
+    with plt.rc_context({"xtick.labelsize": 6.5, "ytick.labelsize": 6.5}):
+        fig = plt.figure(figsize=(7.1, 7.45))
+        top, body = fig.subfigures(2, 1, height_ratios=(0.045, 1.0))
+        grid = body.subfigures(2, 2)
+        for row, (_, names) in enumerate(GROUPS):
+            for col, pair in enumerate(CORNER_STEPS):
+                sub = grid[row, col]
+                draw_corner(sub, names, pair, label_size=8, labelpad=0.22)
+                sub.subplots_adjust(left=0.22, bottom=0.20, right=0.99, top=0.99, wspace=0.06,
+                                    hspace=0.06)  # fmt: skip
+        handles = [
+            Patch(color=FIG_STEPS[s][2], label=FIG_STEPS[s][1]) for p in CORNER_STEPS for s in p
+        ]
+        handles += [Line2D([], [], color="0.5", ls="--", lw=0.8, label="prior edge")]
+        handles += [Line2D([], [], color="k", ls=ls, lw=0.8, label=f"{name} mass")
+                    for name, (_, ls) in CATALOG.items()]  # fmt: skip
+        top.legend(handles=handles, loc="center", ncol=4, frameon=False, fontsize=7,
+                   columnspacing=1.2, handlelength=1.6)  # fmt: skip
+        for ext in ("pdf", "png"):
+            fig.savefig(OUT / f"corners_case1.{ext}", dpi=200, bbox_inches="tight", pad_inches=0.02)
+        plt.close(fig)
+        print("wrote corners_case1.pdf")
