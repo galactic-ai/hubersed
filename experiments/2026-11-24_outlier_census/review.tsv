@@ -1,0 +1,16 @@
+nn	target_id	prior_class	review_class	review_sure	review_note
+020	39627763623136430	agn	agn	True	v2.1 broad Hbeta sigma 744 km/s S/N 23.5, MgII 686; v4.0 no broad; Gaia star 2.49 arcsec
+027	39627764201947238	agn	agn	True	EmFit BPT AGN, no broad line; v4.0 FastSpecFit SF; main bright not an outlier
+040	39627776201853253	emission_line	emission_line	True	SF; flag depth-driven (degraded SV3 not flagged); v4.0 broad flag not in v2.1
+056	39627788428251375	emission_line	star	True	proper-motion-only Gaia star 3.78 arcsec, pm 35.7 mas/yr, G 19.63; matches 003 and 111
+071	39627806409233438	emission_line	fibre	True	fibre 2676 (tile 528); main bright coadd not an outlier; WHAN AGN-like
+086	39627836721463943	quiescent	quiescent	True	SV3 and main bright both outliers in both flows; d_gr -0.37
+113	39627945043563442	emission_line	fibre	True	fibre 2675 (tile 154, QAFIBERSTATUS 32768); main bright coadd not an outlier
+151	39632961871548329	quiescent	bad_data	True	b/r camera-join spike; main bright not an outlier; d_gr -0.37
+194	39633140888637253	emission_line	bad_sky	True	clean coadd without bright-sky exposures not flagged (-12.20, -18.87)
+235	39633301257850206	quiescent	quiescent	True	Dn4000 1.76, d_gr -0.11, pocoMC chi2/N 1.018
+256	39633332836764152	quiescent	quiescent	True	SIMBAD brightest cluster galaxy; single exposure; d_gr -0.37
+262	39633399748495657	quiescent	bad_sky	True	clean coadd cont10 -6.65 not flagged; bluest exposure has brightest sky (19.97)
+277	39633416978694809	quiescent	bad_sky	True	clean coadd not flagged (-12.73, -6.39); main bright not an outlier
+279	39633419142956044	quiescent	bad_data	False	exposure d_gr -0.44, -0.69, +0.28 on one fibre; no bright sky; clean coadd still flagged
+285	39633427963577536	agn	agn	False	only v2.1 MgII S/N 6.0, sigma 2038 km/s; v4.0 no broad; no repeat

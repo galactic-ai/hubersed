@@ -1,0 +1,13 @@
+nn	target_id	review_class	review_sure	review_note
+005	39627758145372628	composite	False	Nikhil: idk; by census rules: FastSpecFit BPT composite (4 lines S/N >= 3), no broad line (fs_broad False, prob_broad 63 < 80); low S/N
+011	39627770191418560	psb	True	goto_like; HdA 8.3 +- 1.0, [OII] 2.3, EW Ha 2.2; cont repeat cleared
+044	39627823471660896	emission_line	True	metal-poor SF, NII/Ha -1.64, OIII/Hb 0.69, EW Ha 90; census emission_line (branch both then)
+057	39627859743998730	emission_line	True	blue UV continuum, [OII] 11.3; blend: knots at 1.7 and 3.0 arcsec
+061	39628340558038767	agn	True	broad Ha sigma 1048 km/s, prob_broad 98, fs_broad; census agn (branch both then)
+070	39628362636855419	agn	True	broad MgII, [NeV] 3426, fs_broad; blend: source about 2 arcsec; census agn (branch full then)
+076	39628390050826374	emission_line	True	BPT SF, EW Ha 125; faint red source about 3.5 arcsec
+088	39628465183393859	emission_line	True	Nikhil 2026-11-25: em line; BPT SF, EW Ha 17.5, lines visible; diffuse nearby disc
+093	39632961397588008	emission_line	True	BPT SF, EW Ha 83
+100	39633001071509599	emission_line	True	EW Ha 497, BPT SF; census emission_line (branch full then)
+131	39633162648683812	star	True	census star (figure 216): saturated star 5.4 arcsec away, blue UV light, d_gr -0.45; branch full then
+132	39633162678043918	emission_line	True	BPT SF, EW Ha 112, EmFit sigma 33 km/s; neighbours about 5 arcsec

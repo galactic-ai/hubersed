@@ -1,0 +1,112 @@
+001. AGN?
+005. idk
+008. em line
+010. PSB?
+011. PSB?
+012. Quiescent?
+015. AGN + em line? It's complicated structure
+016. Em line
+017. PSB
+018. Em line
+019. PSB
+021. Em line
+022. Quiescent?
+023. Em line
+024. Em line
+026. Em line + PSB?
+027. Em line
+028. Idk
+029. Idk
+031. AGN + Quiescent?
+033. Em line
+034. PSB
+035. not sure
+036. Quiescent?
+038. Em line
+040. Not sure, it's pretty diffuse; could be AGN
+042. AGN?
+043. Em line?
+044. Em line
+045. Em line
+047. Quiescent?
+048. Em line + crowding
+051. AGN?
+052. Em line
+056. Em line
+057. Crowding
+059. Quiescent + Star nearby
+060. Em line?
+061. AGN
+063. Em line
+064. Quiescent?
+065. Em line
+066. Not sure
+068. Not sure (could be PSB?)
+070. AGN + Crowding
+073. Em line?
+075. Em line?
+076. Em line
+077. Crowding (bad data)?
+078. Em line
+079. Em line
+080. Em line?
+081. Em line
+082. Em line
+083. PSB
+084. Quiescent
+085. Em line
+088. Quiescent? Diffuse galaxy
+089. Em line
+090. PSB? Not sure
+093. Em line
+097. Not sure
+098. Em line
+100. Em line
+101. Em line
+103. PSB?
+104. PSB?
+105. Em line?
+106. PSB?
+107. Crowding (not sure)
+108. Em line
+109. AGN
+112. Quiescent
+115. Em line
+117. PSB?
+118. AGN
+119. Quiescent? PSB?
+122. crowding
+124. idk
+125. Crowding
+127. 
+130. 
+131. 
+132. 
+136. 
+137. 
+138. 
+141. 
+144. 
+146. 
+147. 
+150. 
+152. 
+153. 
+154. 
+155. 
+156. 
+157. 
+160. 
+161. 
+163. 
+166. 
+167. 
+168. 
+169. 
+170. 
+172. 
+173. 
+175. 
+181. 
+183. 
+184. 

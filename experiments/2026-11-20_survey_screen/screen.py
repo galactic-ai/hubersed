@@ -6,7 +6,8 @@ gas, BPT AGN and shred as in validate.py. Targets outside the 2026-09 screened s
 Gaia DR3 within 2 arcsec from the ESA archive gaiadr3.gaia_source, renamed to the VizieR columns
 of the 2026-09 file, and Legacy Surveys DR9 type from the Legacy Survey viewer catalog, both
 cached in results/2026-11-20_survey_screen/inputs.
-COMMAND: ``uv run python experiments/2026-11-20_survey_screen/screen.py``.
+COMMAND: ``uv run python experiments/2026-11-20_survey_screen/screen.py``. With ``--vac`` and
+``--out`` it screens with another FastSpecFit file into another folder, reusing the S/N cache.
 OUTPUT: results/2026-11-20_survey_screen/scored_bgs.npz, snr_parent.npz and screen.txt.
 RESULT: 105,118 scored from the 250,987 parent (114,019 with S/N > 3). Of the old 104,990, 104,903
 stay and 87 leave; 215 are new. New inputs: Gaia for 237 targets, morphology for 118.
@@ -43,9 +44,8 @@ def validate_module():
     return mod
 
 
-def parent_snr(parent):
+def parent_snr(parent, cache=OUT / "snr_parent.npz"):
     """Return the median per-pixel S/N and the stored z of each parent spectrum, cached."""
-    cache = OUT / "snr_parent.npz"
     if cache.exists():
         d = np.load(cache)
         assert np.array_equal(d["targetid"], parent), "cached S/N is for another parent list"
@@ -84,7 +84,7 @@ GAIA_SOURCE = [
 GAIA_TAP = "https://gea.esac.esa.int/tap-server/tap/sync"
 
 
-def gaia_new(tids, ra, dec):
+def gaia_new(tids, ra, dec, inputs=INPUTS):
     """Return Gaia DR3 sources within 2 arcsec of new targets from the ESA archive, cached.
 
     The columns match the 2026-09 CDS XMatch table: tid, angDist (arcsec) and GAIA_COLS.
@@ -95,10 +95,10 @@ def gaia_new(tids, ra, dec):
     from astropy.coordinates import SkyCoord
     from astropy.io import ascii
 
-    cache = INPUTS / "gaia_xmatch_new.fits"
+    cache = inputs / "gaia_xmatch_new.fits"
     if cache.exists():
         return Table.read(cache)
-    INPUTS.mkdir(parents=True, exist_ok=True)
+    inputs.mkdir(parents=True, exist_ok=True)
     rows = []
     for t, a, d in zip(tids, ra, dec, strict=True):
         q = (
@@ -124,7 +124,7 @@ def gaia_new(tids, ra, dec):
     return out
 
 
-def morph_new(ls_ids, tids, ra, dec):
+def morph_new(ls_ids, tids, ra, dec, inputs=INPUTS):
     """Return the Legacy Surveys DR9 type of new targets, matched by LS_ID, cached.
 
     Types come from the Legacy Survey viewer catalog of a 3 arcsec box around each target.
@@ -133,10 +133,10 @@ def morph_new(ls_ids, tids, ra, dec):
     import io
     import urllib.request
 
-    cache = INPUTS / "morph_new.csv"
+    cache = inputs / "morph_new.csv"
     if cache.exists():
         return {int(r["target_id"]): r["type"].strip() for r in csv.DictReader(open(cache))}
-    INPUTS.mkdir(parents=True, exist_ok=True)
+    inputs.mkdir(parents=True, exist_ok=True)
     out = {}
     r = 3.0 / 3600
     for t, ls, a, d in zip(tids, ls_ids, ra, dec, strict=True):
@@ -163,30 +163,52 @@ def morph_new(ls_ids, tids, ra, dec):
     return out
 
 
-def main():
-    """Apply every step to the parent, write the cut flow and the scored sample."""
+def main(vac=None, out=OUT, snr_cache=OUT / "snr_parent.npz"):
+    """Apply every step to the parent, write the cut flow and the scored sample.
+
+    Parameters
+    ----------
+    vac : pathlib.Path, optional
+        FastSpecFit file. The default is the VAC of validate.py.
+    out : pathlib.Path
+        Folder for the outputs and the new Gaia and morphology inputs.
+    snr_cache : pathlib.Path
+        Cache of the parent S/N, which does not depend on the VAC.
+
+    Returns
+    -------
+    dict
+        The parent TARGETIDs, the name of the first step each one fails ("" if scored) and
+        the scored TARGETIDs.
+    """
     v = validate_module()
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     parent = np.load(PARENT)["targetid"].astype(np.int64)
-    snr, z_pipe = parent_snr(parent)
+    snr, z_pipe = parent_snr(parent, snr_cache)
     old_keep = set(np.load(v.REPLAY / "prescreen_state.npz")["keep"].astype(np.int64).tolist())
 
-    h = fits.open(v.VAC, memmap=True)
+    h = fits.open(vac or v.VAC, memmap=True)
     d, md = h["FASTSPEC"].data, h["METADATA"].data
     row = {t: i for i, t in enumerate(np.asarray(md["TARGETID"]).astype(np.int64))}
     z_vac = np.asarray(md["Z"], float)
 
+    fail = np.full(parent.size, "", dtype=object)
     flow = [("parent", parent.size)]
     m = snr > SNR_MIN
     flow.append(("S/N > 3", int(m.sum())))
+    fail[(fail == "") & ~m] = "S/N > 3"
     m &= np.array([t in row for t in parent])
     flow.append(("FastSpecFit row", int(m.sum())))
+    fail[(fail == "") & ~m] = "FastSpecFit row"
     zv = np.array([z_vac[row[t]] if t in row else np.nan for t in parent])
     m &= (zv >= 0.01) & (zv <= 0.6)
     flow.append(("VAC z in [0.01, 0.6]", int(m.sum())))
+    fail[(fail == "") & ~m] = "VAC z in [0.01, 0.6]"
     m &= np.abs(z_pipe - zv) / (1 + zv) <= 0.01
     flow.append(("z agrees", int(m.sum())))
+    fail[(fail == "") & ~m] = "z agrees"
     s4 = parent[m]
+    at4 = np.flatnonzero(m)
 
     ii = np.array([row[t] for t in s4])
     ra, dec = np.asarray(md["RA"], float)[ii], np.asarray(md["DEC"], float)[ii]
@@ -194,7 +216,7 @@ def main():
 
     cols = ["tid", "angDist", *GAIA_COLS]
     g_old = Table.read(v.REPLAY / "gaia_xmatch.fits")[cols]
-    g_new = gaia_new(s4[new], ra[new], dec[new]) if new.any() else g_old[:0]
+    g_new = gaia_new(s4[new], ra[new], dec[new], out / "inputs") if new.any() else g_old[:0]
     gtab = vstack([g_old, g_new[cols]]) if len(g_new) else g_old
     gaia = v.gaia_flags(s4, gtab)
 
@@ -206,7 +228,7 @@ def main():
     need = weak & np.array([t not in morph for t in s4])
     if need.any():
         ls = np.asarray(md["LS_ID"]).astype(np.int64)[ii]
-        morph.update(morph_new(ls[need], s4[need], ra[need], dec[need]))
+        morph.update(morph_new(ls[need], s4[need], ra[need], dec[need], out / "inputs"))
     psf = np.array([morph.get(int(t), "") == "PSF" for t in s4])
 
     sga = v.sga_flags(ra, dec)
@@ -230,6 +252,7 @@ def main():
     ):
         keep &= ~flag
         flow.append((name, int(keep.sum())))
+        fail[at4[(fail[at4] == "") & ~keep]] = name
     scored = np.sort(s4[keep])
 
     ref = np.load(PATHS["RESULTS"] / "prescreened_sample_v1.npz")["keep"].astype(np.int64)
@@ -241,10 +264,17 @@ def main():
         f"left {(~np.isin(ref, scored)).sum()}; new scored not in old {(~np.isin(scored, ref)).sum()}",
     ]
     text = "\n".join(lines)
-    (OUT / "screen.txt").write_text(text + "\n")
+    (out / "screen.txt").write_text(text + "\n")
     print(text)
-    np.savez(OUT / "scored_bgs.npz", keep=scored)
+    np.savez(out / "scored_bgs.npz", keep=scored)
+    return {"parent": parent, "fail": fail, "scored": scored}
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--vac", type=Path, default=None, help="FastSpecFit file")
+    ap.add_argument("--out", type=Path, default=OUT, help="output folder")
+    args = ap.parse_args()
+    main(args.vac, args.out)
