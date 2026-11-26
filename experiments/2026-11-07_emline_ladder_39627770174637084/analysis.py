@@ -70,18 +70,19 @@ def step_dir(s):
     return (OUT if s in STEPS else REFIT) / ALL_STEPS[s][0]
 
 
-# 2026-10-15_broadline_free_amplitude/map.py WINDOWS (rest vacuum A), used by the #14 windows figure
+# line windows of +-VMAX about each line centre (rest vacuum A, $SPS_HOME/data/emlines_info.dat), for
+# the lines every step fits; step 5 masks [OI], [SII] and the auroral lines. [OII] is centred on the
+# midpoint of its doublet
 WINDOWS = {
-    "[OII]3727": (3718, 3740),
-    "[NeIII]3869": (3860, 3878),
-    "[OIII]4363": (4355, 4372),
-    "Hbeta": (4850, 4876),
-    "[OIII]5007": (4997, 5020),
-    "[OI]6300": (6290, 6312),
-    "Halpha+[NII]": (6540, 6595),
-    "[SII]": (6705, 6745),
-    "[OII]7325": (7312, 7340),
+    r"[O\,\textsc{ii}]\,$\lambda\lambda$3726, 3729": 0.5 * (3727.118 + 3730.1188),
+    r"[Ne\,\textsc{iii}]\,$\lambda$3869": 3869.9172,
+    r"H$\beta$": 4862.7629,
+    r"[O\,\textsc{iii}]\,$\lambda$5007": 5008.3137,
+    r"H$\alpha$": 6564.7229,
+    r"[N\,\textsc{ii}]\,$\lambda$6584": 6585.3687,
 }
+VMAX = 500.0  # km/s, the half-width over which step 5 masks the weak lines
+WINDOW_STEPS = (1, 3, 4, 9)  # paper steps 1, 3, 4, 5, all fit to the DR1 coadd
 N_MEDIAN = 9
 
 
@@ -203,47 +204,56 @@ for a in ax:
 fig.savefig(OUT / "ladder.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
 
-# %% line windows, as 2026-10-18_issue14_figures windows_figure: each step against its own data
-fig, ax = plt.subplots(2, len(WINDOWS), figsize=(3.2 * len(WINDOWS), 6.0), sharex="col",
-                       gridspec_kw={"height_ratios": [3, 1.3], "hspace": 0.05})  # fmt: skip
-for i, (key, (a, b)) in enumerate(WINDOWS.items()):
-    win = (rest >= a) & (rest < b)
-    ax[0, i].plot(rest[win], data[win], color="0.2", lw=1.0)
+# %% line windows, as 2026-10-18_issue14_figures windows_figure: each step against its own data, all
+# of them the DR1 coadd, which is drawn from the newest window step
+wtop = max(s for s in WINDOW_STEPS if s in pred)
+wp = pred[wtop]
+wrest = wp["rest"]
+wdata = np.where(wp["mask"], flam(wp["wave"], wp["flux"]), np.nan)
+C_KMS = 299792.458
+fig, ax = plt.subplots(2, len(WINDOWS), figsize=(3.0 * len(WINDOWS), 5.4), sharex="col",
+                       gridspec_kw={"height_ratios": [3, 1.3], "hspace": 0.04, "wspace": 0.22})  # fmt: skip
+for i, (title, centre) in enumerate(WINDOWS.items()):
+    # draw a little past the edges so the curves reach them; chi2/N uses |v| <= VMAX only
+    v = C_KMS * (wrest / centre - 1)
+    win = np.abs(v) <= VMAX + 80
+    ax[0, i].plot(v[win], wdata[win], color="0.2", lw=1.6)
     handles = []
     for s, (_, _, colour) in FIG_STEPS.items():
-        if s not in pred:
+        if s not in pred or s not in WINDOW_STEPS:
             continue
         r = pred[s]
-        w = (r["rest"] >= a) & (r["rest"] < b)
-        m = w & r["mask"]
+        vs = C_KMS * (r["rest"] / centre - 1)
+        w = np.abs(vs) <= VMAX + 80
+        m = (np.abs(vs) <= VMAX) & r["mask"]
         if not m.any():
             continue
         c2n = float(np.sum(r["chi"][m] ** 2) / m.sum())
-        (h,) = ax[0, i].plot(r["rest"][w], np.where(r["mask"][w], flam(r["wave"][w], r["spec_ml"][w]), np.nan),
+        (h,) = ax[0, i].plot(vs[w], np.where(r["mask"][w], flam(r["wave"][w], r["spec_ml"][w]), np.nan),
                              color=colour, lw=1.1, label=rf"$\chi^2/N$ = {c2n:.1f}")  # fmt: skip
         handles.append(h)
-        ax[1, i].plot(r["rest"][w], r["chi"][w], color=colour, lw=0.9)
-    ax[0, i].set_title(key, fontsize=14)
+        ax[1, i].plot(vs[w], r["chi"][w], color=colour, lw=0.9)
+    ax[0, i].set_xlim(-VMAX, VMAX)
+    ax[0, i].set_title(title, fontsize=14, pad=4)
     ylo, yhi = ax[0, i].get_ylim()
-    ax[0, i].set_ylim(ylo, ylo + 1.45 * (yhi - ylo))  # room for the chi2 legend above the lines
+    ax[0, i].set_ylim(ylo, ylo + 1.35 * (yhi - ylo))  # room for the chi2 legend above the lines
     ax[0, i].legend(handles=handles, frameon=False, fontsize=10, loc="upper left")
     for h in (-2, 2):
         ax[1, i].axhline(h, color="0.3", ls=":", lw=0.8)
     ax[1, i].axhline(0, color="0.3", lw=0.6)
     ax[1, i].set_ylim(-5, 5)
-    ax[1, i].set_xlabel(r"rest wavelength [$\AA$]", fontsize=12)
-ax[0, 0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ cgs $\AA^{-1}$]", fontsize=13)
+    ax[1, i].set_yticks([-4, -2, 0, 2, 4])
+    ax[1, i].set_xlabel(r"velocity [km s$^{-1}$]", fontsize=12)
+ax[0, 0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ erg s$^{-1}$ cm$^{-2}$ $\AA^{-1}$]", fontsize=13)
 ax[1, 0].set_ylabel(r"$\chi$", fontsize=13)
+shown = [s for s in FIG_STEPS if s in pred and s in WINDOW_STEPS]
 handles = [plt.Line2D([], [], color="0.2", lw=2)] + [
-    plt.Line2D([], [], color=c, lw=3) for s, (_, _, c) in FIG_STEPS.items() if s in pred
+    plt.Line2D([], [], color=FIG_STEPS[s][2], lw=3) for s in shown
 ]
-coadd = "recoadd" if top in (6, 8, 10) else "DR1 coadd"
-names = [f"DESI {coadd} (the C3K HR fit saw a degraded copy)"] + [
-    label for s, (_, label, _) in FIG_STEPS.items() if s in pred
-]
-fig.legend(handles, names, loc="lower center", bbox_to_anchor=(0.5, 0.915), ncol=7, fontsize=13,
-           frameon=False)  # fmt: skip
-fig.savefig(OUT / "windows.png", dpi=130, bbox_inches="tight")
+names = ["DESI DR1 coadd"] + [FIG_STEPS[s][1] for s in shown]
+fig.legend(handles, names, loc="lower center", bbox_to_anchor=(0.5, 0.9), ncol=5, fontsize=13,
+           frameon=False, columnspacing=1.2, handlelength=1.6)  # fmt: skip
+fig.savefig(OUT / "windows.png", dpi=130, bbox_inches="tight", pad_inches=0.02)
 plt.close(fig)
 
 
