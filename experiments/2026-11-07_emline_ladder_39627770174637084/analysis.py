@@ -12,9 +12,10 @@ experiments/2026-11-07_emline_ladder_39627770174637084/analysis.py``.
 RESULT: max-likelihood chi2 / 5597 px is 8277.7 (step 5), 7418.6 (6), 6791.8 (7), 6383.6 (8).
 log Z 101724.31 +- 0.55 (7), 101805.56 +- 0.28 (8).
 Assumptions: steps 6 and 8 fit the recoadd, so they differ from 5 and 7 in the data too.
-FIGURES: ladder.png, windows.png, ladder_table.txt, step5_line_ew.txt and
-corner_{gas,stars_dust}_{1_4,7_8}.png in results/2026-11-07_emline_ladder_39627770174637084/.
-Steps 7, 8 carry the labels of 5, 6.
+FIGURES: ladder.png, windows.png, ladder_table.txt, step5_line_ew.txt,
+corners_case1_{main,all}.pdf and corner_summary.txt (after sfh_derived.py) in
+results/2026-11-07_emline_ladder_39627770174637084/. In every figure refit steps 9, 10
+(2026-11-25_emline_masked_broad) carry the labels of paper steps 5, 6.
 """
 
 # %%
@@ -50,12 +51,25 @@ STEPS = {  # step: (stem, label, colour); colours of the 11-01 ladder (steps 5, 
     7: ("step7_dr1_rmatrix_cols_ratio_neff1024", "7 as 5, ratio widths", "#7570b3"),
     8: ("step8_recoadd_rmatrix_cols_ratio_neff1024", "8 as 6, ratio widths", "#e7298a"),
 }
-# the figures show steps 1-4 and, as 5 and 6, the ratio-width reruns 7 and 8;
+REFIT = PATHS["RESULTS"] / "2026-11-25_emline_masked_broad"
+REFIT_STEPS = {  # step 7's model with masked weak lines and sampled broad EWs (that folder's fit.py)
+    9: ("step9_dr1_masked_broad_neff1024", "9 as 7, masked lines", "#1b9e77"),
+    10: ("step10_recoadd_masked_broad_neff1024", "10 as 9, recoadd", "#e66101"),
+}
+ALL_STEPS = STEPS | REFIT_STEPS
+# the figures show steps 1-4 and, as paper steps 5 and 6, the refit steps 9 and 10;
 # the tables keep all steps
 FIG_STEPS = {s: STEPS[s] for s in (1, 2, 3, 4)} | {
-    7: (STEPS[7][0], STEPS[5][1], STEPS[5][2]),
-    8: (STEPS[8][0], STEPS[6][1], STEPS[6][2]),
+    9: (REFIT_STEPS[9][0], "5 C3K ER + R matrix + broad lines", STEPS[5][2]),
+    10: (REFIT_STEPS[10][0], "6 as 5, recoadd", STEPS[6][2]),
 }
+
+
+def step_dir(s):
+    """Return the results folder of step ``s``."""
+    return (OUT if s in STEPS else REFIT) / ALL_STEPS[s][0]
+
+
 # 2026-10-15_broadline_free_amplitude/map.py WINDOWS (rest vacuum A), used by the #14 windows figure
 WINDOWS = {
     "[OII]3727": (3718, 3740),
@@ -95,8 +109,8 @@ def flam(wave, maggies):
 
 # %% load what exists
 pred, post, logz = {}, {}, {}
-for s, (stem, _, _) in STEPS.items():
-    d = OUT / stem
+for s, (stem, _, _) in ALL_STEPS.items():
+    d = step_dir(s)
     if (d / "predict.npz").exists():
         pred[s] = dict(np.load(d / "predict.npz", allow_pickle=True))
     if (d / f"{stem}.h5").exists():
@@ -223,7 +237,7 @@ ax[1, 0].set_ylabel(r"$\chi$", fontsize=13)
 handles = [plt.Line2D([], [], color="0.2", lw=2)] + [
     plt.Line2D([], [], color=c, lw=3) for s, (_, _, c) in FIG_STEPS.items() if s in pred
 ]
-coadd = "recoadd" if top in (6, 8) else "DR1 coadd"
+coadd = "recoadd" if top in (6, 8, 10) else "DR1 coadd"
 names = [f"DESI {coadd} (the C3K HR fit saw a degraded copy)"] + [
     label for s, (_, label, _) in FIG_STEPS.items() if s in pred
 ]
@@ -248,13 +262,13 @@ def column(s, name):
 
 
 lines = ["step | log Z | ML chi2 / n_pix"]
-for s, (_, label, _) in STEPS.items():
+for s, (_, label, _) in ALL_STEPS.items():
     lz = f"{logz[s][0]:.2f} +- {logz[s][1]:.2f}" if s in logz else "-"
     ch = f"{float(pred[s]['chi2_ml']):.1f} / {int(pred[s]['n_pix'])}" if s in pred else "-"
     lines.append(f"{label} | {lz} | {ch}")
 lines += [
     "",
-    "parameter | " + " | ".join(STEPS[s][1] for s in sorted(post)) + "  (median [16, 84])",
+    "parameter | " + " | ".join(ALL_STEPS[s][1] for s in sorted(post)) + "  (median [16, 84])",
 ]
 all_names = []
 for s in sorted(post):
@@ -270,7 +284,7 @@ for name in all_names:
         cells.append(f"{q[1]:.4g} [{q[0]:.4g}, {q[2]:.4g}]")
     lines.append(f"{name} | " + " | ".join(cells))
 (OUT / "ladder_table.txt").write_text("\n".join(lines) + "\n")
-print("\n".join(lines[: 2 + len(STEPS)]))
+print("\n".join(lines[: 2 + len(ALL_STEPS)]))
 
 # %% step 5 free-column equivalent widths (truncated-mean amplitudes, Angstrom)
 if 5 in pred:
@@ -283,14 +297,19 @@ if 5 in pred:
     (OUT / "step5_line_ew.txt").write_text("\n".join(rows) + "\n")
     print("\n".join(rows))
 
-# %% corners of steps 1 and 4, and 7 and 8: gas, and stars and dust; 68 and 95% contours
-# Gas uses the weighted chain. Stars and dust use the 1000 draws of mfrac.py, which carry the
-# surviving mass. Grey dashed lines are prior edges inside the plotted range, black lines catalog
+# %% corners of steps 1, 4 and refit steps 9, 10 (paper steps 5, 6); 68 and 95% contours, every step
+# overlaid. All quantities use the 1000 draws of mfrac.py, which carry the surviving mass, with t50 and
+# sSFR10 from sfh_derived.py. log Z*/Zsun is the MIST2 log10(Z/Zsun) at [Fe/H] = logzsol and
+# [alpha/Fe] = 0 (fixed or absent in every step), as 2026-11-01_poco_repeats/derived.py. Grey dashed
+# lines are prior edges inside the plotted range, for fitted parameters only. Black lines are catalog
 # masses as catalogued (FastSpecFit v4.0 dashed, CIGALE v1.2 dotted). In the 1D mass panel CIGALE is a
 # Gaussian of LOGM and LOGM_ERR, with the probability per bin of the histograms, and the mass range
-# covers its 2 sigma. The fits assume WMAP9, CIGALE H0 = 70.4. FastSpecFit's data model says h = 1, but its masses match CIGALE's to a median of
-# 0.00 dex over the SV3 bright sample, so its h convention is unresolved.
-CORNER_STEPS = ((1, 4), (7, 8))
+# covers its 2 sigma. The fits assume WMAP9, CIGALE H0 = 70.4. FastSpecFit's data model says h = 1,
+# but its masses match CIGALE's to a median of 0.00 dex over the SV3 bright sample, so its h
+# convention is unresolved. The t50 axis spans its 1-99% range, as the case-2 corner. The main corner
+# holds five quantities in 12 pt text; the appendix corner holds every quantity in 10 pt text.
+CORNER_STEPS = (1, 4, 9, 10)  # drawn in this order, later steps on top
+CORNER_LABELS = {s: FIG_STEPS[s][1:] for s in CORNER_STEPS}
 GAS = {
     "gas_logz": r"$\log Z_{\rm gas}/Z_\odot$",
     "gas_logno": r"[N/O]",
@@ -299,11 +318,19 @@ GAS = {
     "gas_logco": r"[C/O]",
 }
 STARS = {
-    "logzsol": r"$\log Z_\star/Z_\odot$",
+    "logz_zsun": r"$\log Z_\star/Z_\odot$",
     "logmass_surv": r"$\log M_\star/M_\odot$",
     "dust2": r"$\tau_2$",
-    "dust_ratio": r"$\tau_1/\tau_2$",
+    "t50": r"$t_{50}$ [Gyr]",
+    "log_ssfr10": r"$\log {\rm sSFR}_{10}$",
 }
+MAIN = {n: GAS[n] for n in ("gas_logz", "gas_logno", "gas_logu", "gas_lognH")} | {
+    "logz_zsun": STARS["logz_zsun"]
+}
+SUMMARY = GAS | STARS | {"dust_ratio": r"$\tau_1/\tau_2$"}  # tau_1/tau_2 is quoted in the text only
+TAIL = {"t50": 0.01}  # axis quantiles of these quantities; 0.001 for the others
+EDGE = dict(color="0.5", ls="--", lw=0.8)
+N_BINS = 30
 with fits.open(PATHS["DATA"] / "fastspecfit_v4.0" / "fastspec-iron-sv3-bright.fits") as h:
     d = h["SPECPHOT"].data
     m_fsf = float(d["LOGMSTAR"][d["TARGETID"] == TID][0])
@@ -312,8 +339,12 @@ with fits.open(PATHS["DATA"] / "cigale_dr1" / "IronPhysProp_v1.2.fits", memmap=T
     row = (d["TARGETID"] == TID) & (d["PROGRAM"] == "bright")
     m_cig, m_cig_err = float(d["LOGM"][row][0]), float(d["LOGM_ERR"][row][0])
 CATALOG = {"FastSpecFit": (m_fsf, "--"), "CIGALE": (m_cig, ":")}
-N_BINS = 30
 print(f"catalog masses: FastSpecFit {m_fsf:.3f}, CIGALE {m_cig:.3f} +- {m_cig_err:.3f}")
+hist = load_module(
+    "ladder_hist_1101",
+    Path(__file__).resolve().parents[1] / "2026-11-01_poco_repeats" / "ladder_hist.py",
+)
+logz_zsun, _ = hist.mist2_logz(PATHS["RESULTS"] / "2026-11-01_poco_repeats" / "mist2_zh.txt")
 cont_model, cont_tmpl = build_continuum_model(z)
 _, prior_tmpl = build_full_cue_model(cont_tmpl, cont_model.theta, cont_model)
 
@@ -327,109 +358,132 @@ def prior_edges(name):
 
 
 def corner_samples(s, names):
-    """Return the samples of ``names`` in step ``s`` and their weights."""
-    chain, w, labels = post[s]
-    if "logmass_surv" not in names:
-        return np.column_stack([chain[:, labels.index(n)] for n in names]), w
-    mf = np.load(OUT / STEPS[s][0] / "mfrac.npz")
-    cols = [
-        mf["logmass_surv"] if n == "logmass_surv" else chain[mf["index"], labels.index(n)]
-        for n in names
-    ]
-    return np.column_stack(cols), np.full(len(mf["index"]), 1 / len(mf["index"]))
+    """Return the mfrac.py draws of ``names`` in step ``s`` and their equal weights."""
+    chain, _, labels = post[s]
+    mf, der = np.load(step_dir(s) / "mfrac.npz"), np.load(step_dir(s) / "sfh_derived.npz")
+    assert np.array_equal(mf["index"], der["index"]), "sfh_derived.npz is from other draws"
+    idx = mf["index"]
+
+    def col(n):
+        if n == "logmass_surv":
+            return mf["logmass_surv"]
+        if n in ("t50", "log_ssfr10"):
+            return der[n]
+        if n == "logz_zsun":
+            afe = chain[idx, labels.index("afe")] if "afe" in labels else 0.0
+            return logz_zsun(chain[idx, labels.index("logzsol")], afe)
+        return chain[idx, labels.index(n)]
+
+    return np.column_stack([col(n) for n in names]), np.full(len(idx), 1 / len(idx))
 
 
-def draw_corner(fig, names, pair, label_size=10, labelpad=0.0):
-    """Draw the corner of ``names`` for the two steps in ``pair`` into ``fig``.
-
-    Returns True if a prior edge falls inside the plotted range. ``fig`` may be a subfigure.
-    """
-    samp = {s: corner_samples(s, list(names)) for s in pair}
+def draw_corner(fig, names, steps, size, labelpad):
+    """Draw the corner of ``names`` for ``steps`` into ``fig``; return True if a prior edge shows."""
+    samp = {s: corner_samples(s, list(names)) for s in steps}
     ranges = []
     for j, n in enumerate(names):
-        lo = min(wquantile(x[:, j], w, 0.001) for x, w in samp.values())
-        hi = max(wquantile(x[:, j], w, 0.999) for x, w in samp.values())
+        tail = TAIL.get(n, 0.001)
+        lo = min(wquantile(x[:, j], w, tail) for x, w in samp.values())
+        hi = max(wquantile(x[:, j], w, 1 - tail) for x, w in samp.values())
         if n == "logmass_surv":
             masses = [v for v, _ in CATALOG.values()]
             masses += [m_cig - 2 * m_cig_err, m_cig + 2 * m_cig_err]
             lo, hi = min(lo, *masses), max(hi, *masses)
         ranges.append((lo - 0.1 * (hi - lo), hi + 0.1 * (hi - lo)))
-    for s in pair:
+        if n in TAIL:
+            a, b = ranges[-1]
+            out = {s: int(np.sum((x[:, j] < a) | (x[:, j] > b))) for s, (x, _) in samp.items()}
+            print(f"{n} axis {a:.2f}-{b:.2f}; draws outside it: {out}")
+    for s in steps:
         x, w = samp[s]
         corner.corner(x, weights=w, range=ranges, labels=list(names.values()),
-                      color=FIG_STEPS[s][2], fig=fig, bins=N_BINS, smooth=1.0, smooth1d=1.0,
+                      color=CORNER_LABELS[s][1], fig=fig, bins=N_BINS, smooth=1.0, smooth1d=1.0,
                       levels=(0.68, 0.95), fill_contours=True, plot_datapoints=False,
-                      plot_density=False, max_n_ticks=3,
-                      labelpad=labelpad, label_kwargs={"fontsize": label_size})  # fmt: skip
+                      plot_density=False, max_n_ticks=2,
+                      labelpad=labelpad, label_kwargs={"fontsize": size})  # fmt: skip
     k = len(names)
     axes = np.array(fig.axes).reshape(k, k)
     for i in range(k):
         axes[i, i].relim()
         axes[i, i].autoscale(axis="y")
         axes[i, i].set_ylim(bottom=0)
+    # on the outer axes, drop ticks within 8% of the upper edge so labels at shared edges cannot touch
+    for ax, axis in [(axes[k - 1, j], "x") for j in range(k)] + [
+        (axes[i, 0], "y") for i in range(1, k)
+    ]:
+        lo, hi = ax.get_xlim() if axis == "x" else ax.get_ylim()
+        ticks = ax.get_xticks() if axis == "x" else ax.get_yticks()
+        keep = [t for t in ticks if lo <= t <= hi - 0.08 * (hi - lo)]
+        (ax.set_xticks if axis == "x" else ax.set_yticks)(keep)
     edge_drawn = False
     for j, n in enumerate(names):
-        marks = [(e, "0.5", "--") for e in prior_edges(n) if ranges[j][0] < e < ranges[j][1]]
+        marks = [(e, EDGE) for e in prior_edges(n) if ranges[j][0] < e < ranges[j][1]]
         edge_drawn |= bool(marks)
         if n == "logmass_surv":
-            marks += [(v, "k", ls) for v, ls in CATALOG.values()]
+            marks += [(v, dict(color="k", ls=ls, lw=0.8)) for v, ls in CATALOG.values()]
             x = np.linspace(*ranges[j], 400)
             width = (ranges[j][1] - ranges[j][0]) / N_BINS
             pdf = np.exp(-0.5 * ((x - m_cig) / m_cig_err) ** 2) / (m_cig_err * np.sqrt(2 * np.pi))
             axes[j, j].plot(x, width * pdf, color="k", ls=CATALOG["CIGALE"][1], lw=0.8)
-        for v, colour, ls in marks:
+        for v, style in marks:
             for i in range(j, k):
-                if i == j and n == "logmass_surv" and v == m_cig:
-                    continue  # the Gaussian above stands for CIGALE here
-                axes[i, j].axvline(v, color=colour, ls=ls, lw=0.8)
+                if not (i == j and n == "logmass_surv" and v == m_cig):  # the Gaussian is CIGALE
+                    axes[i, j].axvline(v, **style)
             for c in range(j):
-                axes[j, c].axhline(v, color=colour, ls=ls, lw=0.8)
+                axes[j, c].axhline(v, **style)
     return edge_drawn
 
 
-GROUPS = (("gas", GAS), ("stars_dust", STARS))
-have_mfrac = all((OUT / STEPS[s][0] / "mfrac.npz").exists() for p in CORNER_STEPS for s in p)
-for group, names in GROUPS:
-    for pair in CORNER_STEPS:
-        if group == "stars_dust" and not have_mfrac:
-            print(f"corner {group} {pair}: no mfrac.npz yet, run mfrac.py")
+def have_draws(steps):
+    """Return the steps with a posterior, an mfrac.npz and an sfh_derived.npz."""
+    return tuple(s for s in steps if s in post and (step_dir(s) / "mfrac.npz").exists()
+                 and (step_dir(s) / "sfh_derived.npz").exists())  # fmt: skip
+
+
+# median [16, 84] of every corner quantity of every step, for the text
+have = have_draws(CORNER_STEPS)
+samp = {s: corner_samples(s, list(SUMMARY)) for s in have}
+rows = [
+    "quantity | " + " | ".join(CORNER_LABELS[s][0] for s in CORNER_STEPS) + "  (median [16, 84])"
+]
+for j, n in enumerate(SUMMARY):
+    cells = []
+    for s in CORNER_STEPS:
+        if s not in samp:
+            cells.append("-")
             continue
-        fig = plt.figure()
-        edge_drawn = draw_corner(fig, names, pair)
-        handles = [Patch(color=FIG_STEPS[s][2], label=FIG_STEPS[s][1]) for s in pair]
-        if edge_drawn:
-            handles.append(Line2D([], [], color="0.5", ls="--", lw=0.8, label="prior edge"))
-        if group == "stars_dust":
+        q = wquantile(samp[s][0][:, j], samp[s][1], [0.16, 0.5, 0.84])
+        cells.append(f"{q[1]:.3f} [{q[0]:.3f}, {q[2]:.3f}]")
+    rows.append(f"{n} | " + " | ".join(cells))
+(OUT / "corner_summary.txt").write_text("\n".join(rows) + "\n")
+print("\n".join(rows))
+
+# the main corner (five quantities, tight margins) and the appendix corner (every quantity), full
+# width, legend in the empty upper triangle; margins in inches
+LAYOUTS = {  # name: (quantities, text pt, left, bottom, top, panel gap, label pad)
+    "corners_case1_main": (MAIN, 12, 0.75, 0.8, 0.02, 0.03, 0.12),
+    "corners_case1_all": (GAS | STARS, 10, 0.95, 1.0, 0.04, 0.06, 0.2),
+}
+W, RIGHT = 7.1, 0.02
+for stem, (names, size, left, bottom, top, gap, pad) in LAYOUTS.items():
+    if not have:
+        print(f"{stem}: no step yet")
+        continue
+    with plt.rc_context({"xtick.labelsize": size, "ytick.labelsize": size}):
+        h = bottom + (W - left - RIGHT) + top
+        fig = plt.figure(figsize=(W, h))
+        edges = draw_corner(fig, names, have, size, pad)
+        fig.subplots_adjust(left=left / W, right=1 - RIGHT / W, bottom=bottom / h, top=1 - top / h,
+                            wspace=gap, hspace=gap)  # fmt: skip
+        handles = [Patch(color=CORNER_LABELS[s][1], label=CORNER_LABELS[s][0]) for s in have]
+        handles += [Line2D([], [], **EDGE, label="prior edge")] if edges else []
+        if "logmass_surv" in names:
             handles += [Line2D([], [], color="k", ls=ls, lw=0.8, label=f"{name} mass")
                         for name, (_, ls) in CATALOG.items()]  # fmt: skip
-        k = len(names)
-        fig.set_size_inches(1.1 * k + 0.6, 1.1 * k + 0.6)
-        fig.legend(handles=handles, loc="upper right", frameon=False, fontsize=9)
-        fig.savefig(OUT / f"corner_{group}_{pair[0]}_{pair[1]}.png", dpi=150, bbox_inches="tight")
-        plt.close(fig)
-        print(f"wrote corner_{group}_{pair[0]}_{pair[1]}.png")
-
-# %% the four corners in one full-width figure with one legend (gas on top, stars and dust below)
-if have_mfrac:
-    with plt.rc_context({"xtick.labelsize": 6.5, "ytick.labelsize": 6.5}):
-        fig = plt.figure(figsize=(7.1, 7.45))
-        top, body = fig.subfigures(2, 1, height_ratios=(0.045, 1.0))
-        grid = body.subfigures(2, 2)
-        for row, (_, names) in enumerate(GROUPS):
-            for col, pair in enumerate(CORNER_STEPS):
-                sub = grid[row, col]
-                draw_corner(sub, names, pair, label_size=8, labelpad=0.22)
-                sub.subplots_adjust(left=0.22, bottom=0.20, right=0.99, top=0.99, wspace=0.06,
-                                    hspace=0.06)  # fmt: skip
-        handles = [
-            Patch(color=FIG_STEPS[s][2], label=FIG_STEPS[s][1]) for p in CORNER_STEPS for s in p
-        ]
-        handles += [Line2D([], [], color="0.5", ls="--", lw=0.8, label="prior edge")]
-        handles += [Line2D([], [], color="k", ls=ls, lw=0.8, label=f"{name} mass")
-                    for name, (_, ls) in CATALOG.items()]  # fmt: skip
-        top.legend(handles=handles, loc="center", ncol=4, frameon=False, fontsize=7,
-                   columnspacing=1.2, handlelength=1.6)  # fmt: skip
+        fig.legend(handles=handles, loc="upper right", bbox_to_anchor=(1 - RIGHT / W, 1 - top / h),
+                   frameon=False, fontsize=size)  # fmt: skip
+        name = stem + ("" if have == CORNER_STEPS else "_partial")
         for ext in ("pdf", "png"):
-            fig.savefig(OUT / f"corners_case1.{ext}", dpi=200, bbox_inches="tight", pad_inches=0.02)
+            fig.savefig(OUT / f"{name}.{ext}", dpi=200, bbox_inches="tight", pad_inches=0.02)
         plt.close(fig)
-        print("wrote corners_case1.pdf")
+        print(f"wrote {name}.pdf with steps {have}")
