@@ -1,4 +1,4 @@
-"""Star formation history age bins, the age of the universe, and spectral line lists."""
+"""Star formation history age bins, the Planck18 age and distance, and spectral line lists."""
 
 import astropy.units as u
 import numpy as np
@@ -6,9 +6,59 @@ from astropy.cosmology import Planck18 as cosmo
 
 __all__ = [
     "universe_age_gyr",
+    "luminosity_distance_mpc",
+    "planck18_mass_shift",
     "make_stochastic_agebins",
     "load_lines",
 ]
+
+
+def luminosity_distance_mpc(zred=None, **extras):
+    """Return the Planck18 luminosity distance at redshift ``zred``, in Mpc.
+
+    Prospector uses a ``lumdist`` parameter in place of its own WMAP9 distance. Set it with this
+    function as ``depends_on`` so that the model normalization, and so the stellar mass, follow
+    Planck18 at any redshift.
+
+    Parameters
+    ----------
+    zred : float or np.ndarray
+        Redshift, a scalar or a length-1 array as Prospector passes it.
+    **extras
+        Other model parameters, ignored.
+
+    Returns
+    -------
+    float
+        Luminosity distance in Mpc, or 1e-5 Mpc (10 pc, Prospector's own choice) at zred <= 0.
+    """
+    z = float(np.atleast_1d(zred)[0])
+    if z <= 0:
+        return 1e-5
+    return float(cosmo.luminosity_distance(z).to_value(u.Mpc))
+
+
+def planck18_mass_shift(z):
+    """Return the log mass shift from Prospector's WMAP9 distance to the Planck18 one.
+
+    Fits run before ``lumdist`` was set used WMAP9. Their log masses and log SFRs move to Planck18
+    by adding this shift; nothing else in the fit depends on the distance.
+
+    Parameters
+    ----------
+    z : float or np.ndarray
+        Redshift.
+
+    Returns
+    -------
+    float or np.ndarray
+        2 log10(D_L Planck18 / D_L WMAP9), in dex.
+    """
+    from astropy.cosmology import WMAP9
+
+    return 2 * np.log10(
+        (cosmo.luminosity_distance(z) / WMAP9.luminosity_distance(z)).to_value(u.one)
+    )
 
 
 def universe_age_gyr(z):

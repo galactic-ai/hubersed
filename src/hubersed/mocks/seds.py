@@ -23,7 +23,7 @@ from prospect.observation import Spectrum
 from tqdm.auto import tqdm
 
 from hubersed.sps.lsf import DESI_WAV, build_desi_resolution_matrix
-from hubersed.sps.utils import make_stochastic_agebins
+from hubersed.sps.utils import luminosity_distance_mpc, make_stochastic_agebins
 
 N_RATIOS = 9  # 9 logsfr_ratios for 10 age bins
 
@@ -107,6 +107,14 @@ def build_base_template(nebular):
     t["smoothtype"] = {"N": 1, "isfree": False, "init": "vel"}
     t["fftsmooth"] = {"N": 1, "isfree": False, "init": True}
     t["eline_sigma"] = {"N": 1, "isfree": False, "init": 100.0, "units": "km/s"}
+    # Planck18 distance in place of Prospector's WMAP9 one, recomputed from each mock's zred
+    t["lumdist"] = {
+        "N": 1,
+        "isfree": False,
+        "init": 1e-5,
+        "depends_on": luminosity_distance_mpc,
+        "units": "Mpc",
+    }
     return t
 
 

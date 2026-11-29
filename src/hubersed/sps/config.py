@@ -12,7 +12,7 @@ from prospect.models.sedmodel import HyperSpecModel
 from prospect.models.templates import TemplateLibrary, adjust_stochastic_params
 from prospect.models.transforms import dustratio_to_dust1
 
-from hubersed.sps.utils import make_stochastic_agebins, universe_age_gyr
+from hubersed.sps.utils import luminosity_distance_mpc, make_stochastic_agebins, universe_age_gyr
 
 # ── Default initial values ───────────────────────────────────────────────────
 DEFAULT_SET_VALS = {
@@ -111,7 +111,8 @@ def build_continuum_model(redshift, logmass_init=None, sigma_floor=10.0):
     The free parameters are ``logmass``, ``logzsol``, ``dust2``, ``dust_ratio``,
     ``dust_index``, ``sigma_smooth`` and the 9 ``logsfr_ratios``. The five SFH
     hyperparameters ``sigma_reg``, ``tau_eq``, ``tau_in``, ``sigma_dyn`` and ``tau_dyn``
-    are fixed in this model. ``dust1`` follows ``dust2 * dust_ratio``.
+    are fixed in this model. ``dust1`` follows ``dust2 * dust_ratio``, and ``lumdist`` is the
+    Planck18 luminosity distance at ``zred``.
     ``tests/test_stochastic_prior_hypers.py`` checks the free set.
     """
     tau_in = universe_age_gyr(redshift)
@@ -127,6 +128,15 @@ def build_continuum_model(redshift, logmass_init=None, sigma_floor=10.0):
 
     template["zred"]["init"] = redshift
     template["zred"]["isfree"] = False
+    # Planck18 distance in place of Prospector's WMAP9 one, so masses use the same cosmology
+    # as the age bins
+    template["lumdist"] = {
+        "N": 1,
+        "isfree": False,
+        "init": luminosity_distance_mpc(zred=redshift),
+        "depends_on": luminosity_distance_mpc,
+        "units": "Mpc",
+    }
 
     template["dust_ratio"] = {
         "N": 1,
