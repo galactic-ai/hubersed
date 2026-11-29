@@ -2,7 +2,7 @@
 # One fit_ladder.py action for one target and step, with that step's FSPS build. runfork is the
 # production pocoMC run on 8 spr nodes as prod.slurm; check and predict run one process and are
 # submitted to one skx-dev node. Submit from the repository root:
-#   TID=<TARGETID> STEP=<miles|c3k_hr|c3k_hr_afe|recoadd> ACTION=runfork sbatch --export=ALL \
+#   TID=<TARGETID> STEP=<miles|c3k_hr|c3k_hr_afe|recoadd|afe0> ACTION=runfork sbatch --export=ALL \
 #       -J lad_<STEP>_<TID> experiments/2026-11-01_poco_repeats/ladder.slurm
 #   POOL=<n> sets the workers per node, TLIM=<s> the fit time (resubmit to resume), CORE=<n> the core of check or predict. TID=... STEP=... ACTION=check sbatch --export=ALL -p skx-dev -N 1 -t 01:00:00 ... ladder.slurm
 #SBATCH -p spr
@@ -21,7 +21,7 @@ TLIM=${TLIM:-42600}  # s of fit, 42600 leaves 10 min of 12 h; set it for shorter
 case $STEP in
     miles) BUILD=miles_ls6; SPS_HOME=/home1/11006/nikhilgaruda/research/fsps_5; EXTRA=--no-free ;;
     c3k_hr | c3k_hr_afe) BUILD=c3k_hr_afe; SPS_HOME=$R/sps_home_hr_afe; EXTRA= ;;
-    recoadd) BUILD=c3k_er_afe_v3; SPS_HOME=$R/sps_home_er; EXTRA= ;;
+    recoadd | afe0) BUILD=c3k_er_afe_v3; SPS_HOME=$R/sps_home_er; EXTRA= ;;
     *) echo "unknown STEP $STEP"; exit 1 ;;
 esac
 [ -n "${POOL:-}" ] && EXTRA="$EXTRA --pool $POOL"  # workers per node, else set from commit room

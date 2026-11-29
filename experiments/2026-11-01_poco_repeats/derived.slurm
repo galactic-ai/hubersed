@@ -28,7 +28,7 @@ for run in $RUNS; do
     case $run in
         miles) BUILDDIR=miles_ls6; SPS_HOME=/home1/11006/nikhilgaruda/research/fsps_5 ;;
         c3k_hr | c3k_hr_afe) BUILDDIR=c3k_hr_afe; SPS_HOME=$R/sps_home_hr_afe ;;
-        dr1 | recoadd) BUILDDIR=c3k_er_afe_v3; SPS_HOME=$R/sps_home_er ;;
+        dr1 | recoadd | afe0) BUILDDIR=c3k_er_afe_v3; SPS_HOME=$R/sps_home_er ;;
         *) echo "unknown run $run"; exit 1 ;;
     esac
     export SPS_HOME PYTHONPATH=$R/fsps_builds/$BUILDDIR/fsps_site

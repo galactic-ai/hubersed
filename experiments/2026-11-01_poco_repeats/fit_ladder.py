@@ -1,7 +1,8 @@
 """pocoMC fit of one model ladder step to one poco_repeats target (#17).
 
 Steps miles, c3k_hr and c3k_hr_afe use runs 1d, 2b-off and 3n-free of 2026-10-08_continuum_outlier
-with nebular off and #14 SFH priors; recoadd uses fit.py on recoadd/resolution_matrix_rows_ivar.npz.
+with nebular off and #14 SFH priors; recoadd uses fit.py on recoadd/resolution_matrix_rows_ivar.npz;
+afe0 uses fit.py (C3K ER, DR1 coadd, R matrix) with [alpha/Fe] fixed at 0.
 OUTPUT: results/2026-11-01_poco_repeats/<TARGETID>/<step>/, poco_neff1024, <TARGETID>_<step>_maxl.npz.
 COMMAND: through prod_ladder.slurm (check, then runfork) and predict_ladder.slurm, for example
 ``ibrun <venv>/bin/python experiments/2026-11-01_poco_repeats/fit_ladder.py runfork --tid <TARGETID>
@@ -22,7 +23,20 @@ STEPS = {
     "c3k_hr": dict(lib="c3k_hr", window="full", degrade=True, afe="zero"),
     "c3k_hr_afe": dict(lib="c3k_hr", window="full", degrade=True, afe="free"),
     "recoadd": dict(lib="c3k_er"),
+    "afe0": dict(lib="c3k_er", afe="zero"),
 }
+
+
+def afe_zero(make_model):
+    """Return a model builder that fixes afe at 0 in the model of ``make_model``."""
+    from prospect.models.sedmodel import HyperSpecModel
+
+    def build(z):
+        config = {k: dict(v) for k, v in make_model(z).config_dict.items()}
+        config["afe"] = {"N": 1, "isfree": False, "init": 0.0}
+        return HyperSpecModel(config)
+
+    return build
 
 
 def recoadd_data(base, tid):
@@ -65,6 +79,11 @@ def load_ladder(tid, step):
         poco.OUT = poco.OUT / step
         poco.base.MATRIX = poco.OUT / "resolution_matrix_rows_ivar.npz"
         poco.base.load_data = lambda: recoadd_data(poco.base, tid)
+        poco.LADDER = dict(step=step, **STEPS[step])
+        return poco
+    if step == "afe0":  # fit.py's data and resolution matrix; one step per process
+        poco.make_model = afe_zero(poco.make_model)
+        poco.OUT = poco.OUT / step
         poco.LADDER = dict(step=step, **STEPS[step])
         return poco
     f08 = load_module("fit_1008", HERE.parent / "2026-10-08_continuum_outlier" / "fit.py")

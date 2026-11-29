@@ -2,6 +2,7 @@
 
 Mass, t_age, t50, t95, light-weighted age, sSFR, D, metallicity and sigma_smooth after
 Tacchella+2022, Suess+2022 and Slob+2024, from 1000 posterior and 1000 prior draws (seeds 0 and 1).
+The table moves masses and SFRs from the fits' WMAP9 distance to Planck18 (planck18_mass_shift).
 COMMAND: ``uv run --no-sync python experiments/2026-11-01_poco_repeats/derived.py draws --tid <TID>``.
 Then derived.slurm runs ``derived.py fsps --tid <TID> --run <RUN>`` once per run with that run's
 build. Then ``derived.py table --tid <TID>``.
@@ -20,6 +21,7 @@ import numpy as np
 
 from hubersed.io import desi
 from hubersed.paths import PATHS
+from hubersed.sps.utils import planck18_mass_shift
 
 if os.environ.get("SPEC_DATA"):  # staged Parquet dataset; data/ is not mounted on compute nodes
     desi.load_spectrum.__defaults__ = (
@@ -33,6 +35,7 @@ RUNS = {
     "miles": "MILES",
     "c3k_hr": "C3K HR (degraded)",
     "c3k_hr_afe": "C3K HR + afe (degraded)",
+    "afe0": "C3K ER + R matrix, afe 0, DR1 coadd",
     "dr1": "C3K ER + afe + R matrix, DR1 coadd",
     "recoadd": "C3K ER + afe + R matrix, recoadd",
 }
@@ -213,6 +216,10 @@ def table(tid):
         f = dict(np.load(d_out / f"fsps_{key}.npz"))
         for kind in ("post", "prior"):
             c = {k[len(kind) + 1 :]: v for k, v in d.items() if k.startswith(kind + "_")}
+            # the fits used Prospector's WMAP9 distance; masses and SFRs move to Planck18
+            shift = planck18_mass_shift(float(d["z"]))
+            c["logmass_formed"] = c["logmass_formed"] + shift
+            c["sfr100"], c["sfr10"] = c["sfr100"] * 10**shift, c["sfr10"] * 10**shift
             c["logmass_surv"] = c["logmass_formed"] + np.log10(f[f"{kind}_mfrac"])
             c["lw_age"] = f[f"{kind}_lw_age"]
             with np.errstate(divide="ignore"):

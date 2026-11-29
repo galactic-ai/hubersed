@@ -47,6 +47,7 @@ def runs(tid):
     ana = load("poco_analysis", HERE / "analysis.py")
     f08 = load("fit_1008", HERE.parent / "2026-10-08_continuum_outlier" / "fit.py")
     poco = load("quiescent_fit", HERE / "fit.py").load_poco(tid)
+    ladder = load("fit_ladder", HERE / "fit_ladder.py")  # its afe_zero builder; nothing is patched
     d = RES / str(tid)
     z = float(np.load(d / f"{tid}_poco_maxl.npz")["z"])
     spec = (
@@ -54,6 +55,8 @@ def runs(tid):
         ("C3K HR (degraded)", "#2166ac", d / "c3k_hr", lambda: f08.make_model(z, False, "zero")),
         ("C3K HR + afe (degraded)", "#e66101", d / "c3k_hr_afe",
          lambda: f08.make_model(z, False, "free")),
+        ("C3K ER + R matrix, afe 0, DR1 coadd", "#5aae61", d / "afe0",
+         lambda: ladder.afe_zero(poco.make_model)(z)),
         ("C3K ER + afe + R matrix, DR1 coadd", "#762a83", d, lambda: poco.make_model(z)),
         ("C3K ER + afe + R matrix, recoadd", "#1b9e77", d / "recoadd", lambda: poco.make_model(z)),
     )  # fmt: skip
