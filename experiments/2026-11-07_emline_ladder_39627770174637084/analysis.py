@@ -14,8 +14,8 @@ log Z 101724.31 +- 0.55 (7), 101805.56 +- 0.28 (8).
 Assumptions: steps 6 and 8 fit the recoadd, so they differ from 5 and 7 in the data too.
 FIGURES: ladder.png, windows.png, ladder_table.txt, step5_line_ew.txt,
 corners_case1_{main,all}.pdf and corner_summary.txt (after sfh_derived.py) in
-results/2026-11-07_emline_ladder_39627770174637084/. In every figure refit steps 9, 10
-(2026-11-25_emline_masked_broad) carry the labels of paper steps 5, 6.
+results/2026-11-07_emline_ladder_39627770174637084/. The figures use the paper numbering: steps 1,
+3, 4 and refit steps 9, 10 (2026-11-25_emline_masked_broad) are paper steps 1-5; step 2 is left out.
 """
 
 # %%
@@ -57,11 +57,15 @@ REFIT_STEPS = {  # step 7's model with masked weak lines and sampled broad EWs (
     10: ("step10_recoadd_masked_broad_neff1024", "10 as 9, recoadd", "#e66101"),
 }
 ALL_STEPS = STEPS | REFIT_STEPS
-# the figures show steps 1-4 and, as paper steps 5 and 6, the refit steps 9 and 10;
-# the tables keep all steps
-FIG_STEPS = {s: STEPS[s] for s in (1, 2, 3, 4)} | {
-    9: (REFIT_STEPS[9][0], "5 C3K ER + R matrix + broad lines", STEPS[5][2]),
-    10: (REFIT_STEPS[10][0], "6 as 5, recoadd", STEPS[6][2]),
+# the figures show the paper ladder: steps 1, 3, 4 and the refit steps 9, 10 as paper steps 1-5
+# (the paper drops the degraded C3K HR step 2); the tables keep all steps. Colours are the
+# colour-blind-safe Okabe-Ito set, chosen so that no two similar colours share a panel.
+FIG_STEPS = {
+    1: (STEPS[1][0], "1 MILES", "#D55E00"),
+    3: (STEPS[3][0], "2 C3K ER, median LSF", "#56B4E9"),
+    4: (STEPS[4][0], "3 C3K ER + R matrix", "#CC79A7"),
+    9: (REFIT_STEPS[9][0], "4 C3K ER + R matrix + line model", "#009E73"),
+    10: (REFIT_STEPS[10][0], "5 as 4, recoadd", "#0072B2"),
 }
 
 
@@ -82,7 +86,7 @@ WINDOWS = {
     r"[N\,\textsc{ii}]\,$\lambda$6584": 6585.3687,
 }
 VMAX = 500.0  # km/s, the half-width over which step 5 masks the weak lines
-WINDOW_STEPS = (1, 3, 4, 9)  # paper steps 1, 3, 4, 5, all fit to the DR1 coadd
+WINDOW_STEPS = (1, 3, 4, 9)  # paper steps 1-4, all fit to the DR1 coadd
 N_MEDIAN = 9
 
 
@@ -142,8 +146,9 @@ rest = p["rest"]
 data = np.where(p["mask"], flam(p["wave"], p["flux"]), np.nan)
 med = np.full(data.size, np.nan)
 med[p["mask"]] = medfilt(data[p["mask"]], N_MEDIAN)
-lo = min(pred[s]["rest"][pred[s]["mask"]].min() for s in pred)
-hi = max(pred[s]["rest"][pred[s]["mask"]].max() for s in pred)
+shown = [s for s in pred if s in FIG_STEPS]
+lo = min(pred[s]["rest"][pred[s]["mask"]].min() for s in shown)
+hi = max(pred[s]["rest"][pred[s]["mask"]].max() for s in shown)
 fig, ax = plt.subplots(1 + len(FIG_STEPS), 1, figsize=(14, 4 + 1.6 * len(FIG_STEPS)), sharex=True,
                        gridspec_kw={"height_ratios": [3] + [1] * len(FIG_STEPS), "hspace": 0.06})  # fmt: skip
 ax[0].plot(rest, data, color="0.6", lw=0.6, label="DESI Spectrum")
@@ -307,7 +312,7 @@ if 5 in pred:
     (OUT / "step5_line_ew.txt").write_text("\n".join(rows) + "\n")
     print("\n".join(rows))
 
-# %% corners of steps 1, 4 and refit steps 9, 10 (paper steps 5, 6); 68 and 95% contours, every step
+# %% corners of steps 1, 4 and refit steps 9, 10 (paper steps 1, 3, 4, 5); 68 and 95% contours, every step
 # overlaid. All quantities use the 1000 draws of mfrac.py, which carry the surviving mass, with t50 and
 # sSFR10 from sfh_derived.py. log Z*/Zsun is the MIST2 log10(Z/Zsun) at [Fe/H] = logzsol and
 # [alpha/Fe] = 0 (fixed or absent in every step), as 2026-11-01_poco_repeats/derived.py. Grey dashed
