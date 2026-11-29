@@ -4,8 +4,7 @@ QUESTION: how do the fit and the posterior change along ladder steps 1-8 (MILES,
 Gaussian LSF, own R, free line columns, recoadd, ratio broad widths)?
 HYPOTHESIS: none fixed. Steps 3, 4 and 5 share pixels and compare by chi2 and log Z.
 INPUTS: results/2026-11-07_emline_ladder_39627770174637084/<STEM>/predict.npz (fit.py predict),
-<STEM>.h5 (fit.py run), pmc_final.state and mfrac.npz (mfrac.py); LOGMSTAR of FastSpecFit v4.0 and
-LOGM of CIGALE v1.2 (SV3 bright) in data/.
+<STEM>.h5 (fit.py run), pmc_final.state and mfrac.npz (mfrac.py).
 SEED: none here (posterior draws in fit.py predict and mfrac.py, seed 0).
 COMMAND: ``SPS_HOME=<fsps> uv run --no-sync python
 experiments/2026-11-07_emline_ladder_39627770174637084/analysis.py``.
@@ -27,7 +26,6 @@ import corner
 import dill
 import matplotlib.pyplot as plt
 import numpy as np
-from astropy.io import fits
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, Patch
 from prospect.io.read_results import results_from
@@ -193,10 +191,10 @@ EMLINES = {  # label: (label position, tick wavelengths)
 }
 for name, (mid, waves) in EMLINES.items():
     for w in waves:
-        ax[0].axvline(w, ymin=0.96, ymax=1.0, color="tab:blue", lw=1.2)
+        ax[0].axvline(w, ymin=0.96, ymax=1.0, color="k", lw=1.2)
     if lo < mid < hi:
         ax[0].text(mid, 1.01, name, transform=ax[0].get_xaxis_transform(), rotation=90, fontsize=FS,
-                   ha="center", va="bottom", color="tab:blue")  # fmt: skip
+                   ha="center", va="bottom", color="k")  # fmt: skip
 ins = ax[0].inset_axes([0.885, 0.64, 0.11, 0.34])
 img = ladder.cutout(TID)
 ins.imshow(img, origin="upper")
@@ -316,12 +314,8 @@ if 5 in pred:
 # overlaid. All quantities use the 1000 draws of mfrac.py, which carry the surviving mass, with t50 and
 # sSFR10 from sfh_derived.py. log Z*/Zsun is the MIST2 log10(Z/Zsun) at [Fe/H] = logzsol and
 # [alpha/Fe] = 0 (fixed or absent in every step), as 2026-11-01_poco_repeats/derived.py. Grey dashed
-# lines are prior edges inside the plotted range, for fitted parameters only. Black lines are catalog
-# masses as catalogued (FastSpecFit v4.0 dashed, CIGALE v1.2 dotted). In the 1D mass panel CIGALE is a
-# Gaussian of LOGM and LOGM_ERR, with the probability per bin of the histograms, and the mass range
-# covers its 2 sigma. The fits assume WMAP9, CIGALE H0 = 70.4. FastSpecFit's data model says h = 1,
-# but its masses match CIGALE's to a median of 0.00 dex over the SV3 bright sample, so its h
-# convention is unresolved. The t50 axis spans its 1-99% range, as the case-2 corner. The main corner
+# lines are prior edges inside the plotted range, for fitted parameters only. Catalogue masses are not
+# drawn. The t50 axis spans its 1-99% range, as the case-2 corner. The main corner
 # holds five quantities in 12 pt text; the appendix corner holds every quantity in 10 pt text.
 CORNER_STEPS = (1, 4, 9, 10)  # drawn in this order, later steps on top
 CORNER_LABELS = {s: FIG_STEPS[s][1:] for s in CORNER_STEPS}
@@ -346,15 +340,6 @@ SUMMARY = GAS | STARS | {"dust_ratio": r"$\tau_1/\tau_2$"}  # tau_1/tau_2 is quo
 TAIL = {"t50": 0.01}  # axis quantiles of these quantities; 0.001 for the others
 EDGE = dict(color="0.5", ls="--", lw=0.8)
 N_BINS = 30
-with fits.open(PATHS["DATA"] / "fastspecfit_v4.0" / "fastspec-iron-sv3-bright.fits") as h:
-    d = h["SPECPHOT"].data
-    m_fsf = float(d["LOGMSTAR"][d["TARGETID"] == TID][0])
-with fits.open(PATHS["DATA"] / "cigale_dr1" / "IronPhysProp_v1.2.fits", memmap=True) as h:
-    d = h[1].data
-    row = (d["TARGETID"] == TID) & (d["PROGRAM"] == "bright")
-    m_cig, m_cig_err = float(d["LOGM"][row][0]), float(d["LOGM_ERR"][row][0])
-CATALOG = {"FastSpecFit": (m_fsf, "--"), "CIGALE": (m_cig, ":")}
-print(f"catalog masses: FastSpecFit {m_fsf:.3f}, CIGALE {m_cig:.3f} +- {m_cig_err:.3f}")
 hist = load_module(
     "ladder_hist_1101",
     Path(__file__).resolve().parents[1] / "2026-11-01_poco_repeats" / "ladder_hist.py",
@@ -400,10 +385,6 @@ def draw_corner(fig, names, steps, size, labelpad):
         tail = TAIL.get(n, 0.001)
         lo = min(wquantile(x[:, j], w, tail) for x, w in samp.values())
         hi = max(wquantile(x[:, j], w, 1 - tail) for x, w in samp.values())
-        if n == "logmass_surv":
-            masses = [v for v, _ in CATALOG.values()]
-            masses += [m_cig - 2 * m_cig_err, m_cig + 2 * m_cig_err]
-            lo, hi = min(lo, *masses), max(hi, *masses)
         ranges.append((lo - 0.1 * (hi - lo), hi + 0.1 * (hi - lo)))
         if n in TAIL:
             a, b = ranges[-1]
@@ -434,16 +415,9 @@ def draw_corner(fig, names, steps, size, labelpad):
     for j, n in enumerate(names):
         marks = [(e, EDGE) for e in prior_edges(n) if ranges[j][0] < e < ranges[j][1]]
         edge_drawn |= bool(marks)
-        if n == "logmass_surv":
-            marks += [(v, dict(color="k", ls=ls, lw=0.8)) for v, ls in CATALOG.values()]
-            x = np.linspace(*ranges[j], 400)
-            width = (ranges[j][1] - ranges[j][0]) / N_BINS
-            pdf = np.exp(-0.5 * ((x - m_cig) / m_cig_err) ** 2) / (m_cig_err * np.sqrt(2 * np.pi))
-            axes[j, j].plot(x, width * pdf, color="k", ls=CATALOG["CIGALE"][1], lw=0.8)
         for v, style in marks:
             for i in range(j, k):
-                if not (i == j and n == "logmass_surv" and v == m_cig):  # the Gaussian is CIGALE
-                    axes[i, j].axvline(v, **style)
+                axes[i, j].axvline(v, **style)
             for c in range(j):
                 axes[j, c].axhline(v, **style)
     return edge_drawn
@@ -492,9 +466,6 @@ for stem, (names, size, left, bottom, top, gap, pad) in LAYOUTS.items():
                             wspace=gap, hspace=gap)  # fmt: skip
         handles = [Patch(color=CORNER_LABELS[s][1], label=CORNER_LABELS[s][0]) for s in have]
         handles += [Line2D([], [], **EDGE, label="prior edge")] if edges else []
-        if "logmass_surv" in names:
-            handles += [Line2D([], [], color="k", ls=ls, lw=0.8, label=f"{name} mass")
-                        for name, (_, ls) in CATALOG.items()]  # fmt: skip
         fig.legend(handles=handles, loc="upper right", bbox_to_anchor=(1 - RIGHT / W, 1 - top / h),
                    frameon=False, fontsize=size)  # fmt: skip
         name = stem + ("" if have == CORNER_STEPS else "_partial")
