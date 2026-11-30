@@ -1,4 +1,4 @@
-"""Model ladder of one poco_repeats target, with its SV3 recoadd, recoadd fit and chi of six models.
+"""Model ladder of one poco_repeats target, with its SV3 recoadd, recoadd fit and chi of the four paper steps.
 
 As 2026-10-08_continuum_outlier/spectrum_ladder_recoadd.py for 39627757533007793, with pocoMC
 max-likelihood models in place of the nautilus and MAP ones, and ticks at the absorption features
@@ -55,13 +55,13 @@ TICKS = {  # label: tick wavelengths
 def steps(tid):
     """Return (label, file, colour) of each step, in ladder order."""
     d = RES / str(tid)
+    # paper steps 1-4; the degraded C3K HR fits and the median-LSF prediction are left out;
+    # colours follow the roles of the case-1 Okabe-Ito set
     return (
-        ("MILES", d / "miles" / f"{tid}_miles_maxl.npz", "#b2182b"),
-        ("C3K HR (degraded)", d / "c3k_hr" / f"{tid}_c3k_hr_maxl.npz", "#2166ac"),
-        ("C3K HR + afe (degraded)", d / "c3k_hr_afe" / f"{tid}_c3k_hr_afe_maxl.npz", "#e66101"),
-        ("C3K ER + afe", d / "median_lsf" / f"{tid}_median_lsf_pred.npz", "#1b7837"),
-        ("C3K ER + afe + R matrix, DR1 coadd", d / f"{tid}_poco_maxl.npz", "#762a83"),
-        ("C3K ER + afe + R matrix, recoadd", d / "recoadd" / f"{tid}_recoadd_maxl.npz", "#1b9e77"),
+        ("1 MILES", d / "miles" / f"{tid}_miles_maxl.npz", "#D55E00"),
+        ("2 C3K ER + R matrix", d / "afe0" / f"{tid}_afe0_maxl.npz", "#CC79A7"),
+        ("3 C3K ER + R matrix + afe", d / f"{tid}_poco_maxl.npz", "#009E73"),
+        ("4 as 3, recoadd", d / "recoadd" / f"{tid}_recoadd_maxl.npz", "#0072B2"),
     )
 
 
@@ -126,7 +126,7 @@ def main(tid):
     ax[0].plot(rest, flam(rc, rc["sp_best"]), color=top[2], lw=0.9, label="Model Fit")
     ax[0].set_ylim(bottom=0)
     ax[0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ erg s$^{-1}$ cm$^{-2}$ $\AA^{-1}$]", fontsize=FS)
-    ax[0].legend(frameon=False, fontsize=FS, loc="lower center", bbox_to_anchor=(0.5, 1.27), ncol=3)
+    ax[0].legend(frameon=False, fontsize=FS, loc="lower center", bbox_to_anchor=(0.5, 1.36), ncol=3)
     for a, (label, _, colour), chi in zip(ax[1:], st, chis, strict=True):
         if chi is None:
             label = f"{label} (not run yet)"
