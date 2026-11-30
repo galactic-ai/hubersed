@@ -15,6 +15,7 @@ FIGURES: ladder.png, windows.png, ladder_table.txt, step5_line_ew.txt,
 corners_case1_{main,all}.pdf and corner_summary.txt (after sfh_derived.py) in
 results/2026-11-07_emline_ladder_39627770174637084/. The figures use the paper numbering: steps 1,
 3, 4 and refit steps 9, 10 (2026-11-25_emline_masked_broad) are paper steps 1-5; step 2 is left out.
+The corner masses move from the fits' WMAP9 distance to Planck18 (planck18_mass_shift).
 """
 
 # %%
@@ -36,6 +37,7 @@ from hubersed.io.desi import load_spectrum
 from hubersed.paths import PATHS
 from hubersed.plotting.style import use_apj_style
 from hubersed.sps.config import build_continuum_model, build_full_cue_model
+from hubersed.sps.utils import planck18_mass_shift
 
 TID = 39627770174637084
 OUT = PATHS["RESULTS"] / "2026-11-07_emline_ladder_39627770174637084"
@@ -366,7 +368,7 @@ def corner_samples(s, names):
 
     def col(n):
         if n == "logmass_surv":
-            return mf["logmass_surv"]
+            return mf["logmass_surv"] + planck18_mass_shift(z)  # the fits used WMAP9 distances
         if n in ("t50", "log_ssfr10"):
             return der[n]
         if n == "logz_zsun":
