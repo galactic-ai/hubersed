@@ -26,6 +26,7 @@ import numpy as np
 from astropy.io import fits
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from scipy.stats import norm
 
 from hubersed.paths import PATHS
 from hubersed.plotting.sfh import LOOKBACK_LABEL, plot_ssfr
@@ -138,6 +139,7 @@ with fits.open(
     fs = h["SPECPHOT"].data
     i = int(np.flatnonzero(np.asarray(fs["TARGETID"], np.int64) == TID)[0])
     fsf_m, fsf_sig = float(fs["LOGMSTAR"][i]), float(fs["VDISP"][i])
+    fsf_sig_err = float(fs["VDISP_IVAR"][i]) ** -0.5
 with fits.open(PATHS["DATA"] / "LI26_VAC" / "BGS_catalog.fits", memmap=True) as h:
     zc, fr = h["ZCAT"].data, h["FIT_RES"].data
     (j,) = np.flatnonzero(zc["TARGETID"] == TID)
@@ -145,7 +147,7 @@ with fits.open(PATHS["DATA"] / "LI26_VAC" / "BGS_catalog.fits", memmap=True) as 
 CATALOG = {"FastSpecFit": "--", "Li+26": "-."}  # catalog: line style
 MARKS = {  # quantity: (value, catalog)
     "logmass_surv": ((li_m, "Li+26"),),  # FastSpecFit's mass h convention is unresolved
-    "sigma_smooth": ((fsf_sig, "FastSpecFit"), (li_sig, "Li+26")),
+    "sigma_smooth": ((li_sig, "Li+26"),),  # FastSpecFit is drawn as its Gaussian instead
 }
 print(f"FastSpecFit log M {fsf_m:.3f}, sigma {fsf_sig:.1f}; Li+26 log M {li_m:.3f}, "
       f"sigma {li_sig:.1f}")  # fmt: skip
@@ -184,6 +186,11 @@ def draw_corner(fig, names, runs, label_size=10, labelpad=0.0):
                       **HIST2D)  # fmt: skip
     k = len(names)
     axes = np.array(fig.axes).reshape(k, k)
+    if "sigma_smooth" in names:  # FastSpecFit sigma_* as a Gaussian, binned and scaled as the runs
+        j = list(names).index("sigma_smooth")
+        edges = np.linspace(*ranges[j], N_BINS + 1)
+        prob = np.diff(norm.cdf(edges, loc=fsf_sig, scale=fsf_sig_err))
+        axes[j, j].stairs(prob, edges, color="k", ls=CATALOG["FastSpecFit"], lw=0.8)
     for i in range(k):
         axes[i, i].relim()
         axes[i, i].autoscale(axis="y")
