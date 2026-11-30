@@ -35,6 +35,7 @@ from scipy.signal import medfilt
 from hubersed.conversion import to_flambda
 from hubersed.io.desi import load_spectrum
 from hubersed.paths import PATHS
+from hubersed.plotting.sfh import LOOKBACK_LABEL, plot_ssfr
 from hubersed.plotting.style import use_apj_style
 from hubersed.sps.config import build_continuum_model, build_full_cue_model
 from hubersed.sps.utils import planck18_mass_shift
@@ -449,13 +450,35 @@ for j, n in enumerate(SUMMARY):
 (OUT / "corner_summary.txt").write_text("\n".join(rows) + "\n")
 print("\n".join(rows))
 
+
+def draw_sfh(ax, steps, size):
+    """Draw the median and 16-84% sSFR per age bin of ``steps`` into ``ax``, as the case-2 corner."""
+    for i, s in enumerate(steps):
+        d = np.load(step_dir(s) / "sfh_derived.npz")
+        edges, ssfr = d["edges_gyr"], 10 ** d["log_ssfr_bins"]
+        lo, med, hi = np.percentile(ssfr, [16, 50, 84], axis=0)
+        label, colour = CORNER_LABELS[s]
+        ax.stairs(hi, edges, baseline=lo, fill=True, color=colour, alpha=0.25, lw=0)
+        guides = {} if i == 0 else {"guides": ()}  # the 10 and 100 Myr guides once
+        kw = {"color": colour, "lw": 1.5, "baseline": None}  # no drop to zero at the ends
+        plot_ssfr(ax, edges, med, label=label, ssfr_kw=kw, **guides)
+    ax.get_legend().remove()
+    ax.set_xlabel(LOOKBACK_LABEL, fontsize=size)
+    ax.yaxis.label.set_size(size)
+    print(f"sSFR inset: x {ax.get_xlim()}, y {ax.get_ylim()} (autoscaled)")
+
+
 # the main corner (five quantities, tight margins) and the appendix corner (every quantity), full
-# width, legend in the empty upper triangle; margins in inches
+# width, each with the sSFR inset in an empty block of its upper triangle; margins in inches
 LAYOUTS = {  # name: (quantities, text pt, left, bottom, top, panel gap, label pad)
-    "corners_case1_main": (MAIN, 12, 0.75, 0.8, 0.02, 0.03, 0.12),
+    "corners_case1_main": (MAIN, 12, 0.75, 0.8, 0.8, 0.03, 0.12),
     "corners_case1_all": (GAS | STARS, 10, 0.95, 1.0, 0.04, 0.06, 0.2),
 }
 W, RIGHT = 7.1, 0.02
+INSETS = {  # name: top-left and bottom-right cells of the inset block, the legend spot
+    "corners_case1_main": ((0, 2), (1, 4), "above"),  # TOP holds the legend
+    "corners_case1_all": ((0, 4), (2, 9), (3, 5)),
+}
 for stem, (names, size, left, bottom, top, gap, pad) in LAYOUTS.items():
     if not have:
         print(f"{stem}: no step yet")
@@ -468,8 +491,25 @@ for stem, (names, size, left, bottom, top, gap, pad) in LAYOUTS.items():
                             wspace=gap, hspace=gap)  # fmt: skip
         handles = [Patch(color=CORNER_LABELS[s][1], label=CORNER_LABELS[s][0]) for s in have]
         handles += [Line2D([], [], **EDGE, label="prior edge")] if edges else []
-        fig.legend(handles=handles, loc="upper right", bbox_to_anchor=(1 - RIGHT / W, 1 - top / h),
-                   frameon=False, fontsize=size)  # fmt: skip
+        # the sSFR inset fills its block with its labels inside; the legend goes to an empty cell
+        # below it or above the figure in two columns, steps in pairs
+        (r0, c0), (r1, c1), spot = INSETS[stem]
+        k = len(names)
+        axes = np.array(fig.axes).reshape(k, k)
+        tl, br = axes[r0, c0].get_position(), axes[r1, c1].get_position()
+        ml, mb = (0.85, 0.6) if size >= 12 else (0.75, 0.5)
+        x0, x1 = tl.x0 + ml / W, br.x1 - 0.03 / W
+        y0, y1 = br.y0 + mb / h, tl.y1 - 0.03 / h
+        draw_sfh(fig.add_axes((x0, y0, x1 - x0, y1 - y0)), have, size)
+        ncol = 1
+        if spot == "above":
+            anchor = dict(loc="upper center", bbox_to_anchor=(0.5, 1.0))
+            ncol, n = 2, len(have)
+            handles = handles[:n][0::2] + handles[n:] + handles[:n][1::2]
+        else:
+            cell = axes[spot].get_position()
+            anchor = dict(loc="upper left", bbox_to_anchor=(cell.x0, cell.y1))
+        fig.legend(handles=handles, frameon=False, fontsize=size, ncol=ncol, **anchor)
         name = stem + ("" if have == CORNER_STEPS else "_partial")
         for ext in ("pdf", "png"):
             fig.savefig(OUT / f"{name}.{ext}", dpi=200, bbox_inches="tight", pad_inches=0.02)
