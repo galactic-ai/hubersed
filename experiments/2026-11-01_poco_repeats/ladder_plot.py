@@ -37,13 +37,13 @@ FS = 16  # every label, tick label and legend entry
 # wavelengths from the hubersed absorption line list (air converted to vacuum). Fe5270 and Fe5335,
 # not in that list, are the centres of their Lick feature bands in FSPS allindices.dat, taken as air.
 _AB = {str(r["longname"]): float(r["wave_vac"]) for r in load_lines()["absorption"]}
-TICKS = {  # label: tick wavelengths
-    "Ca II H+K": (_AB["K (Ca II 3933)"], _AB["H (Ca II 3968)"]),
+TICKS = {  # label: tick wavelengths; the two long labels take two lines
+    "Ca II\nH+K": (_AB["K (Ca II 3933)"], _AB["H (Ca II 3968)"]),
     r"H$\delta$": (_AB["Balmer \u03b4"],),
     r"H$\gamma$": (_AB["Balmer \u03b3"],),
     r"H$\beta$": (_AB["Balmer \u03b2"],),
     "Mg b": (_AB["Mg I 5175"],),
-    "Fe5270, 5335": (
+    "Fe5270\n5335": (
         float(_airtovac(0.5 * (5245.650 + 5285.650))),
         float(_airtovac(0.5 * (5312.125 + 5352.125))),
     ),
@@ -126,7 +126,7 @@ def main(tid):
     ax[0].plot(rest, flam(rc, rc["sp_best"]), color=top[2], lw=0.9, label="Model Fit")
     ax[0].set_ylim(bottom=0)
     ax[0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ erg s$^{-1}$ cm$^{-2}$ $\AA^{-1}$]", fontsize=FS)
-    ax[0].legend(frameon=False, fontsize=FS, loc="lower center", bbox_to_anchor=(0.5, 1.36), ncol=3)
+    ax[0].legend(frameon=False, fontsize=FS, loc="lower center", bbox_to_anchor=(0.5, 1.16), ncol=3)
     for a, (label, _, colour), chi in zip(ax[1:], st, chis, strict=True):
         if chi is None:
             label = f"{label} (not run yet)"
