@@ -8,6 +8,7 @@ COMMAND: through prep.slurm (check) and prod.slurm (runfork), for example
 
 import argparse
 import importlib.util
+import os
 import sys
 import time
 from pathlib import Path
@@ -20,6 +21,37 @@ from hubersed.paths import PATHS
 HERE = Path(__file__).resolve().parent
 OUT = PATHS["RESULTS"] / HERE.name
 NAME = "fitpoco_quies"  # registered so pickled and dill-saved functions resolve in every process
+if os.environ.get("SPEC_DATA"):  # staged Parquet dataset; data/ is not mounted on compute nodes
+    load_spectrum.__defaults__ = (
+        Path(os.environ["SPEC_DATA"]) / "datasets" / "desi_sv3_bright_v1",
+    )
+# Saved C3K ER SSP slots (2026-11-13_ssp_cache_c3k_er), next to the staged data on compute nodes,
+# as 2026-11-25_emline_masked_broad/fit.py
+SSP_CACHE = Path(
+    os.environ.get(
+        "SSP_CACHE",
+        Path(os.environ.get("SPEC_DATA", PATHS["DATA"])) / "ssp_cache" / "c3k_er_afe_v3.npz",
+    )
+)
+
+
+def cached_sps(get_sps):
+    """Return ``get_sps`` with the saved SSP slots loaded, or left to be built if they do not fit."""
+
+    def get():
+        from hubersed.sps.ssp_cache import load_ssp_cache
+
+        sps = get_sps()
+        try:
+            n = load_ssp_cache(sps.ssp, SSP_CACHE)
+        except (OSError, ValueError, RuntimeError) as err:  # no cache, or one of another setup
+            print(f"SSP cache not used: {err}", flush=True)
+            return sps
+        print(f"{n} SSP slots loaded from {SSP_CACHE}", flush=True)
+        sps.ssp.build_ssps = lambda processes=None: None  # every slot is already loaded
+        return sps
+
+    return get
 
 
 def load_poco(tid):
@@ -36,6 +68,7 @@ def load_poco(tid):
     poco.base.TID = tid
     poco.base.load_spectrum = load_spectrum  # the dark fit swapped in its dark spectrum
     poco.base.MATRIX = out / "resolution_matrix.npz"
+    poco.base.get_sps = cached_sps(poco.base.get_sps)
     poco.base.OUT = out
     poco.OUT = out
     poco.check = check

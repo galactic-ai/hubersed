@@ -46,5 +46,7 @@ elif [ "$ACTION" = runfork ]; then
     kill $MON
 else
     taskset -c ${CORE:-0} $PY $EXP/fit_ladder.py $ACTION --tid $TID --step $STEP
-    echo "python exit $?, end $(date)"
+    rc=$?
+    echo "python exit $rc, end $(date)"
+    exit $rc  # a failed check or predict fails the job, so afterok dependents do not start
 fi
