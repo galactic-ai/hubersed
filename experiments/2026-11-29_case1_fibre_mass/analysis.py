@@ -10,7 +10,8 @@ PSF_TO_FIBER_SPECFLUX), FastSpecFit v4.0 and v3.0, CIGALE v1.2, logmass_surv of 
 SEED: none.
 COMMAND: ``uv run --no-sync python experiments/2026-11-29_case1_fibre_mass/analysis.py``.
 RESULT: 2026-11-29. The spectrum holds 1.29 (r) to 1.37 (g) times the fibre light and 0.51 of the total,
-so ours scales to a total of 8.79-8.87, 8.73-8.83 on WMAP7 and Chabrier, 0.39-0.49 dex above CIGALE.
+so ours scales to a total of 8.81-8.89 (Planck18), 8.73-8.83 on WMAP7 and Chabrier, 0.39-0.49 dex
+above CIGALE.
 Assumptions: constant M/L; FastSpecFit v4.0 masses at h = 1 as its ABSMAG (8.82, else 8.48); IMF factors.
 FIGURES: none. Tables in results/2026-11-29_case1_fibre_mass/fibre_mass.txt.
 """
@@ -223,10 +224,11 @@ say()
 say(f"## 4. cosmology and IMF at z = {z:.5f} (mass scales as D_L^2 at fixed flux)")
 dl = {c.name: c.luminosity_distance(z).to_value(u.Mpc) for c in (WMAP9, WMAP7, Planck18)}
 say("D_L [Mpc]: " + ", ".join(f"{k} {v:.2f}" for k, v in dl.items()))
-d_w7, d_p18 = 2 * dex(dl["WMAP7"] / dl["WMAP9"]), 2 * dex(dl["Planck18"] / dl["WMAP9"])
+# corner_summary.txt carries Planck18 masses (planck18_mass_shift in the 11-07 analysis.py)
+d_w7, d_p18 = 2 * dex(dl["WMAP7"] / dl["Planck18"]), 0.0
 d_h = -2 * dex(Planck18.h)
-say(f"ours (WMAP9) on WMAP7: {d_w7:+.4f} dex; on Planck18: {d_p18:+.4f} dex; a mass at h = 1 to "
-    f"physical with Planck18 h = {Planck18.h:.4f}: {d_h:+.4f} dex")  # fmt: skip
+say(f"ours (Planck18) on WMAP7: {d_w7:+.4f} dex; on Planck18: {d_p18:+.4f} dex; a mass at h = 1 "
+    f"to physical with Planck18 h = {Planck18.h:.4f}: {d_h:+.4f} dex")  # fmt: skip
 say(f'CIGALE cosmology, {CIGALE_COSMO[0]}: "{CIGALE_COSMO[1]}"')
 with fits.open(FSF4, memmap=True) as h:
     t4, l4, a4 = (
