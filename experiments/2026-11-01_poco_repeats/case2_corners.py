@@ -155,8 +155,9 @@ SAMP = {run: samples(run) for run in RUNS}
 for run, s in SAMP.items():
     q = {n: np.percentile(v, [16, 50, 84]) for n, v in s.items()}
     print(run, ", ".join(f"{n} {m:.3f} -{m - a:.3f} +{b - m:.3f}" for n, (a, m, b) in q.items()))
-# axis ranges span these quantiles of the draws; t50 is cut to 1-99% (Nikhil, 2026-11-25)
-TAIL = {"t50": 0.01}
+# axis ranges span these quantiles of the draws; t50 is cut to 5-95% (Nikhil, 2026-11-30)
+TAIL = {"t50": 0.05}
+T50_TICKS = (6.2, 6.6)  # Gyr
 SSFR = {run: bin_ssfr(model, run) for run, model in models().items()}
 
 
@@ -194,11 +195,19 @@ def draw_corner(fig, names, runs, label_size=10, labelpad=0.0):
                 axes[i, j].axvline(v, color=colour, ls=ls, lw=0.8)
             for c in range(j):
                 axes[j, c].axhline(v, color=colour, ls=ls, lw=0.8)
+    if "t50" in names:  # fixed ticks, so none sits on the axis edge next to a neighbour's label
+        j = list(names).index("t50")
+        for i in range(j, k):
+            axes[i, j].set_xticks(T50_TICKS)
+        for c in range(j):
+            axes[j, c].set_yticks(T50_TICKS)
+        for lab in [*axes[k - 1, j].get_xticklabels(), *axes[j, 0].get_yticklabels()]:
+            lab.set_rotation(45)
 
 
 # %% one full-width corner, the sSFR inset in its empty upper triangle and the legend above
 FS = 12  # every label, tick label and legend entry (Nikhil, 2026-11-25)
-W, LEFT, RIGHT, BOTTOM, TOP = 7.1, 0.95, 0.02, 1.0, 0.65  # inches; TOP holds the legend
+W, LEFT, RIGHT, BOTTOM, TOP = 7.1, 0.95, 0.02, 1.0, 0.9  # inches; TOP holds the legend
 k = len(NAMES)
 box = W - LEFT - RIGHT
 H = BOTTOM + box + TOP
@@ -208,18 +217,17 @@ with plt.rc_context({"xtick.labelsize": FS, "ytick.labelsize": FS}):
     draw_corner(fig, NAMES, list(RUNS), label_size=FS, labelpad=0.2)
     fig.subplots_adjust(left=LEFT / W, right=1 - RIGHT / W, bottom=BOTTOM / H, top=1 - TOP / H,
                         wspace=0.06, hspace=0.06)  # fmt: skip
-    # the inset fills the empty 3 x 3 block of rows 0-2 and columns 3-5, its labels inside the block
+    # the inset fills the empty 2 x 4 block of rows 0-1 and columns 2-5, its labels inside the block
     axes = np.array(fig.axes).reshape(k, k)
-    tl, br = axes[0, 3].get_position(), axes[2, 5].get_position()
+    tl, br = axes[0, 2].get_position(), axes[1, 5].get_position()
     x0, x1 = tl.x0 + 0.8 / W, br.x1 - 0.03 / W
     y0, y1 = br.y0 + 0.6 / H, tl.y1 - 0.03 / H
     draw_sfh(fig.add_axes((x0, y0, x1 - x0, y1 - y0)), SSFR, FS)
     steps = [Patch(color=c, label=lab) for lab, c in RUNS.values()]
     cats = [Line2D([], [], color="k", ls=ls, lw=0.8, label=c) for c, ls in CATALOG.items()]
-    # legend columns fill top to bottom, so this order puts the steps in the first row
-    pad = [*cats, *[None] * (len(steps) - len(cats))]
-    handles = [h for pair in zip(steps, pad, strict=True) for h in pair if h is not None]
-    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0), ncol=len(steps),
+    # two columns, filled top to bottom: steps 1 and 2, then 3 and 4, then the catalogues
+    handles = [steps[0], steps[2], cats[0], steps[1], steps[3], cats[1]]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0), ncol=2,
                frameon=False, fontsize=FS)  # fmt: skip
     for ext in ("pdf", "png"):
         fig.savefig(OUT / f"corners_case2.{ext}", dpi=200, bbox_inches="tight", pad_inches=0.02)
