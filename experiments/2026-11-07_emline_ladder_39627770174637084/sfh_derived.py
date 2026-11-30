@@ -6,7 +6,9 @@ mass formed in the last 10 Myr over 10 Myr. sSFR10 divides it by the surviving m
 2026-11-01_poco_repeats/derived.py does for sSFR100. Bin masses, SFRs and the cumulative mass come
 from prospect.plotting.sfh. The age bins are the ones stored in each step's results file.
 COMMAND: ``uv run --no-sync python experiments/2026-11-07_emline_ladder_39627770174637084/sfh_derived.py``.
-OUTPUT: sfh_derived.npz (index, t50, log_sfr10, log_ssfr10) next to each step's mfrac.npz.
+OUTPUT: sfh_derived.npz (index, t50, log_sfr10, log_ssfr10, and per age bin edges_gyr and
+log_ssfr_bins, the bin SFR over the surviving mass) next to each step's mfrac.npz, and sfh_bins.txt
+(median and 16-84% of log_ssfr_bins per step and bin) in the ladder results folder.
 """
 
 import json
@@ -75,16 +77,21 @@ def step_quantities(folder):
     logmass, ratios = chain["logmass"].reshape(-1), chain["logsfr_ratios"]
     assert np.allclose(logmass, mf["logmass"]), "draws differ from mfrac.py"
     sfr10 = nonpar_recent_sfr(logmass, ratios, agebins, sfr_period=0.01)
+    sfrs = np.array([ratios_to_sfrs(m, r, agebins) for m, r in zip(logmass, ratios, strict=True)])
+    edges = np.append(10 ** agebins[:, 0], 10 ** agebins[-1, 1]) / 1e9
     return {
         "index": mf["index"],
         "t50": t50_gyr(logmass, ratios, agebins),
         "log_sfr10": np.log10(sfr10),
         "log_ssfr10": np.log10(sfr10) - mf["logmass_surv"],
+        "edges_gyr": edges,
+        "log_ssfr_bins": np.log10(sfrs) - mf["logmass_surv"][:, None],
     }
 
 
 def main():
-    """Write sfh_derived.npz for every step that has mfrac.npz."""
+    """Write sfh_derived.npz for every step that has mfrac.npz, and the per-bin table."""
+    rows = []
     for step, folder in STEP_DIRS.items():
         if not (folder / "mfrac.npz").exists():
             print(f"step {step}: no mfrac.npz yet")
@@ -96,6 +103,13 @@ def main():
             for k in ("t50", "log_sfr10", "log_ssfr10")
         )
         print(f"step {step}: {text}")
+        e, b = q["edges_gyr"], q["log_ssfr_bins"]
+        rows.append(f"step {step}")
+        for i in range(b.shape[1]):
+            lo, mid, hi = np.percentile(b[:, i], (16, 50, 84))
+            rows.append(f"  {e[i]:.4f}-{e[i + 1]:.4f} Gyr  log sSFR {mid:.2f} [{lo:.2f}, {hi:.2f}]")
+    (LADDER / "sfh_bins.txt").write_text("\n".join(rows) + "\n")
+    print("\n".join(rows))
 
 
 if __name__ == "__main__":
