@@ -18,7 +18,6 @@ import numpy as np
 from astropy.coordinates import CartesianRepresentation, SkyCoord
 from astropy.io import fits
 from astropy.table import Table, join, unique
-from datasets import load_dataset
 from matplotlib.colors import LogNorm
 from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.ndimage import gaussian_filter1d
@@ -26,6 +25,7 @@ from scipy.signal import find_peaks
 from scipy.stats import binned_statistic
 
 from hubersed.io.desi import DATASET
+from hubersed.io.parquet import iter_batches
 from hubersed.paths import PATHS
 from hubersed.plotting.style import use_apj_style
 from hubersed.sps.lsf import DESI_WAV
@@ -126,10 +126,8 @@ say(
     f"(d) camera ranges from {COADD.name}: "
     + ", ".join(f"{c} {lo:.1f}-{hi:.1f} A" for c, (lo, hi) in cam.items())
 )
-files = sorted(str(f) for f in (DATASET / "data").glob("*.parquet"))
-ds = load_dataset("parquet", data_files=files, split="train", streaming=True)
 s, n, at = np.zeros((2, DESI_WAV.size)), np.zeros((2, DESI_WAV.size)), 0
-for b in ds.select_columns(["target_id", "norm", "w"]).with_format("numpy").iter(batch_size=4096):
+for b in iter_batches(DATASET, ["target_id", "norm", "w"], batch_size=4096):
     keep = np.isin(b["target_id"], tid)
     up = upper[at : at + keep.sum()]
     assert (b["target_id"][keep] == tid[at : at + keep.sum()]).all(), "rows not in npz order"

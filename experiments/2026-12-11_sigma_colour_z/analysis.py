@@ -14,10 +14,10 @@ Assumptions: log sigma is linear in log A, z and c; window medians stand for eac
 # %%
 import matplotlib.pyplot as plt
 import numpy as np
-from datasets import load_dataset
 from matplotlib.colors import LogNorm
 
 from hubersed.io.desi import DATASET
+from hubersed.io.parquet import iter_batches
 from hubersed.paths import PATHS
 from hubersed.plotting.style import use_apj_style
 from hubersed.sps.lsf import DESI_WAV
@@ -43,10 +43,8 @@ def fit(y, *cols):
 
 # %% per galaxy: z, A, median spec over rest 4000-4500 A (for c) and window medians of log10 sigma
 parent = np.load(PARENT)["targetid"]
-files = sorted(str(f) for f in (DATASET / "data").glob("*.parquet"))
-ds = load_dataset("parquet", data_files=files, split="train", streaming=True)
 tid, z, norm, blue, logsig = [], [], [], [], []
-for b in ds.select_columns(["target_id", "z", "norm", "spec", "w"]).with_format("numpy").iter(1024):
+for b in iter_batches(DATASET, ["target_id", "z", "norm", "spec", "w"]):
     keep = np.isin(b["target_id"], parent)
     spec, w, zz, nn = (b[k][keep] for k in ("spec", "w", "z", "norm"))
     with np.errstate(divide="ignore"):
