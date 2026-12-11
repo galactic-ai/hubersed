@@ -64,6 +64,8 @@ Test markers are `fsps` (needs python-fsps and SPS_HOME), `data` (reads `data/`)
 - Few `say()` or `print()` calls. Show results in neat, succinct figures of a standard
   literature kind, not ad hoc plots or long printed tables.
 - No helper for a one-liner, no constant used once, and no option nobody asked for.
+- Do not use `ast` or `importlib` to parse or load other scripts. Code that two scripts share goes
+  into the `hubersed` package and is imported normally.
 - Keep only what the RESULT cites or another experiment reads.
 - Aim for about 100 lines. Past 150 lines, say why before running it.
 - Give a subagent these rules in its brief, and trim its script before handing over the commit.
