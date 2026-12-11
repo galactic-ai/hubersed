@@ -54,3 +54,16 @@ Test markers are `fsps` (needs python-fsps and SPS_HOME), `data` (reads `data/`)
 - Give a short plan (question, method, thresholds, assumptions, output folder) and get a yes first.
 - Numbers behind a claim come from committed experiment code, never from scratch scripts.
 - One experiment at a time. Each result ends with the assumptions that could change it.
+
+## Keeping experiment scripts lean
+
+- Docstrings are very brief. Each field takes one line; RESULT gives only the headline numbers.
+- Use vetted astronomy packages (astropy, astroquery) and the project's dependencies before
+  writing your own functions. For example astropy Table for FITS and CSV, joins and groups;
+  `datasets` for the spender Parquet; scipy for smoothing, peaks and binning.
+- Few `say()` or `print()` calls. Show results in neat, succinct figures of a standard
+  literature kind, not ad hoc plots or long printed tables.
+- No helper for a one-liner, no constant used once, and no option nobody asked for.
+- Keep only what the RESULT cites or another experiment reads.
+- Aim for about 100 lines. Past 150 lines, say why before running it.
+- Give a subagent these rules in its brief, and trim its script before handing over the commit.
