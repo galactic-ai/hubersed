@@ -15,9 +15,9 @@ Assumptions: A is the column norm; edges are the BGS-parent minimum and noise-fl
 # %%
 import numpy as np
 import torch
-from datasets import load_dataset
 from scipy.stats import binned_statistic
 
+from hubersed.io.parquet import read_columns
 from hubersed.paths import PATHS
 
 OUT = PATHS["RESULTS"] / "2026-12-10_mock_faint_fraction"
@@ -25,17 +25,9 @@ PARENT = PATHS["RESULTS"] / "2026-11-20_bgs_parent_selection" / "parent_bgs.npz"
 OUT.mkdir(parents=True, exist_ok=True)
 
 
-def read(name, columns):
-    """Return ``columns`` of every row of the spender Parquet dataset ``name``."""
-    files = sorted(str(f) for f in (PATHS["DATA"] / "datasets" / name / "data").glob("*.parquet"))
-    ds = load_dataset("parquet", data_files=files, split="train", streaming=True, columns=columns)
-    batches = list(ds.with_format("numpy").iter(100_000))
-    return {c: np.concatenate([b[c] for b in batches]) for c in columns}
-
-
 # %%
-mock = read("mocks_cuev2_noised", ["norm", "z"])
-desi = read("desi_sv3_bright_v1", ["norm", "target_id"])
+mock = read_columns(PATHS["DATA"] / "datasets" / "mocks_cuev2_noised", ["norm", "z"])
+desi = read_columns(PATHS["DATA"] / "datasets" / "desi_sv3_bright_v1", ["norm", "target_id"])
 parent = np.load(PARENT)["targetid"]
 in_parent = np.isin(desi["target_id"], parent)
 assert in_parent.sum() == parent.size and (mock["norm"] > 0).all()

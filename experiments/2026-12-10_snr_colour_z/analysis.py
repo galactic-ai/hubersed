@@ -16,9 +16,9 @@ Assumptions: the fastspecfit colour stands for the true one; window values are m
 import matplotlib.pyplot as plt
 import numpy as np
 from astropy.table import Table, join, unique
-from datasets import load_dataset
 
 from hubersed.io.desi import DATASET
+from hubersed.io.parquet import iter_batches, read_columns
 from hubersed.paths import PATHS
 from hubersed.plotting.style import use_apj_style
 from hubersed.sps.lsf import DESI_WAV
@@ -32,21 +32,13 @@ DESIGNS = ("colour at fixed z", "z at fixed colour")
 OUT.mkdir(parents=True, exist_ok=True)
 
 
-def stream(columns):
-    """Yield numpy batches of ``columns`` from the spender Parquet dataset."""
-    files = sorted(str(f) for f in (DATASET / "data").glob("*.parquet"))
-    ds = load_dataset("parquet", data_files=files, split="train", streaming=True)
-    return ds.select_columns(columns).with_format("numpy").iter(1024)
-
-
 def tertile(x):
     """Return the tertile (0, 1 or 2) of each value of ``x``."""
     return np.searchsorted(np.quantile(x, [1 / 3, 2 / 3]), x, side="right")
 
 
 # %% BGS parent with z and A; A bins at the 25th, 50th and 75th percentile of log10 A
-batches = list(stream(["target_id", "z", "norm"]))
-gal = Table({k: np.concatenate([b[k] for b in batches]) for k in ("target_id", "z", "norm")})
+gal = Table(read_columns(DATASET, ["target_id", "z", "norm"]))
 gal = join(gal, Table({"target_id": np.load(PARENT)["targetid"]}))
 assert (gal["norm"] > 0).all()
 gal["logA"] = np.log10(gal["norm"])
@@ -75,7 +67,7 @@ for a, c in enumerate(centres):
 # %% median S/N spectrum of each group and its median in each window
 sel = np.unique(np.concatenate([g["members"]["target_id"] for g in groups]))
 snr = np.full((sel.size, DESI_WAV.size), np.nan, np.float32)
-for b in stream(["target_id", "spec", "w"]):
+for b in iter_batches(DATASET, ["target_id", "spec", "w"]):
     keep = np.isin(b["target_id"], sel)
     w = b["w"][keep]
     snr[np.searchsorted(sel, b["target_id"][keep])] = np.where(
