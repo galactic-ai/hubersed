@@ -1,17 +1,17 @@
 """Do DESI copies made with the full 7781-pixel grid look like DESI in latent space?
 
-CHANGE: as 2026-12-12_observation_closure, with hubersed.mocks.noise keeping all 7781 DESI pixels
-(N_WAVE was 7780; the encoders' pools then never see the last two pixels). Nothing else changed.
-QUESTION: with the full grid, is the copies-DESI MMD^2 near the DESI-DESI null in all five encoders?
-HYPOTHESIS: yes, below 0.03 in all five (refuted above 0.1); the remainder is noise-free sky-line
-and edge pixels.
+CHANGE: as 2026-12-12_observation_closure, run twice: with all 7781 DESI pixels (55c70c3; N_WAVE
+was 7780, so the encoders' pools never saw the last two pixels), then adding noise at interpolated
+sigma on pixels with no drawn sigma (2ca84c1).
+QUESTION: is the copies-DESI MMD^2 near the DESI-DESI null in all five encoders?
+HYPOTHESIS: full grid below 0.03 in all five (refuted above 0.1); with the noise, below 0.002.
 INPUTS: data/datasets/desi_sv3_bright_v1 (hash test split); spender checkpoints; sigma-noise
 checkpoints; DESI and sigma-mock latents with S/N > 3 in data/latents (sigma mocks still 7780 px).
 SEED: 42 (noise, as write_noisy_mocks); 0 (MMD samples).
 COMMAND: ``uv run python experiments/2026-12-12_closure_full_grid/analysis.py``.
-RESULT: 2026-12-12, mmd.txt. Copies are 0.0008-0.018 from DESI (null < 1e-4), down from 0.11-0.72
-at 7780 px; below 0.03 in all five, so the hypothesis holds.
-FIGURES: mmd.txt; copies_latents.npz.
+RESULT: 2026-12-12. Copies are 0.11-0.72 from DESI at 7780 px, 0.0008-0.018 with the full grid
+(mmd_55c70c3.txt) and -0.00002-0.0009 with the noise (mmd.txt); null < 1e-4. Both hold.
+FIGURES: mmd.txt, copies_latents.npz; the same with _55c70c3 for the full grid alone.
 """
 
 import numpy as np
