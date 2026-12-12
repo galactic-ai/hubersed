@@ -1,4 +1,4 @@
-"""FSPS gas priors match the FSPS nebular grid, which FSPS clamps instead of extrapolating."""
+"""FSPS fit gas priors match the FSPS nebular grid, which FSPS clamps instead of extrapolating."""
 
 import os
 from pathlib import Path
@@ -39,13 +39,3 @@ def test_fit_priors_span_the_grid(axes):
     for name, grid in (("gas_logz", logz), ("gas_logu", logu)):
         lo, hi = model.config_dict[name]["prior"].range
         assert (lo, hi) == pytest.approx((grid.min(), grid.max()))
-
-
-def test_fsps_mock_draws_stay_on_the_grid(axes, tmp_path):
-    """draw_priors draws FSPS gas_logz inside the grid, filling most of it."""
-    from hubersed.mocks.priors import draw_priors
-
-    logz, _ = axes
-    z = draw_priors(2000, seed=0, cue=False)["gas_metallicities"]
-    assert logz.min() <= z.min() and z.max() <= logz.max()
-    assert z.max() - z.min() > 0.95 * (logz.max() - logz.min())

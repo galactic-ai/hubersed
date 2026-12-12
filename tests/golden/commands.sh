@@ -11,11 +11,7 @@ cd "$ROOT"
 
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 
-# make_model_seds only reads priors from data/prospector_model/
-uv run python scripts/get_stochastic_priors.py --no-cue -n 8 -s 0 -f
-cp data/prospector_model/stochastic_priors_sample_8.npz "$OUT/priors_fsps_8.npz"
-uv run python scripts/make_model_seds.py --nebular fsps -n 8 --seed 0 --workers 1 \
-    -f -o "$OUT/mocks_fsps_8.h5"
+uv run python scripts/make_model_seds.py -n 8 --seed 0 --workers 1 -f -o "$OUT/mocks_cue_8.h5"
 
 uv run python scripts/run_map_fits_outliers.py \
     -s results/emline_outlier_sample20.npz --limit 1 -n 1 -m 2000 -w 1 -o "$OUT/map"
@@ -23,7 +19,7 @@ uv run python scripts/run_map_fits_outliers.py \
 for script in \
     scripts/make_alf_input.py scripts/read_alf_sample.py \
     experiments/2026-08-25_compare_alf_solar_scaled/analysis.py \
-    scripts/get_stochastic_priors.py scripts/make_model_seds.py \
+    scripts/make_model_seds.py \
     scripts/run_map_fits_outliers.py \
     scripts/agn_star_screen.py scripts/build_cont_outlier_sample.py \
     scripts/contam_screens.py scripts/simbad_screen.py \
