@@ -230,8 +230,9 @@ def fit_sigma_flow(latents, epochs=600, batch=10_000, hidden=128, transforms=10,
 class SigmaNoise:
     """Draw per-pixel sigma for mocks and add Gaussian noise to them.
 
-    Pixels on spender's sky-line mask, where DESI spectra have zero inverse variance and the
-    decoder was never trained, and pixels the decoder does not cover get sigma 0 and weight 0.
+    Pixels on spender's sky-line mask, where spender gives DESI spectra zero weight and the
+    decoder was never trained, and the pixels the decoder does not cover get no drawn sigma.
+    ``add`` gives them noise at the sigma interpolated from their neighbours and weight 0.
 
     Parameters
     ----------
@@ -257,6 +258,7 @@ class SigmaNoise:
         self.spender = model.float().eval().to(self.device)
 
         self.sky = get_skyline_mask(DESI._wave_obs)[:N_WAVE].numpy()
+        self.wave = DESI._wave_obs[:N_WAVE].numpy()
 
     def in_range(self, norm):
         """Return True where log10 ``norm`` lies inside the range the flow was trained on."""
@@ -315,13 +317,16 @@ class SigmaNoise:
         Returns
         -------
         spec : numpy.ndarray
-            Noisy normalized flux; masked pixels keep the noise-free value.
+            Noisy normalized flux. Pixels with no drawn sigma get noise at the sigma
+            interpolated linearly in wavelength from the pixels that have one.
         w : numpy.ndarray
-            Inverse variance of ``spec``, 0 on masked pixels.
+            Inverse variance of ``spec`` from the drawn sigma, 0 where there is none, as
+            spender gives DESI on its sky-line mask.
         """
         sigma = self.sigma(norm)
         w = np.divide(1.0, sigma**2, out=np.zeros_like(sigma), where=sigma > 0)
-        return flux + rng.normal(0.0, sigma), w
+        filled = np.stack([np.interp(self.wave, self.wave[s > 0], s[s > 0]) for s in sigma])
+        return flux + rng.normal(0.0, filled), w
 
 
 BLOCK = 1024  # mocks per worker task; the seeds follow the block index

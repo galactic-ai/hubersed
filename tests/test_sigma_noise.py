@@ -68,7 +68,7 @@ def test_fit_sigma_flow(tmp_path):
 @pytest.mark.data
 @nflows_affine
 def test_sigma_noise_real_checkpoints():
-    """Masked pixels get no noise and zero weight; elsewhere the noise has the drawn sigma."""
+    """Masked pixels get zero weight and noise at the interpolated sigma; elsewhere the drawn one."""
     ckpt = PATHS["DATA"] / "checkpoints"
     noise = SigmaNoise(
         ckpt / "desi_logsigma_flow_10x128.pt", ckpt / "spender_desi_logsigma_10latent.pt"
@@ -81,6 +81,10 @@ def test_sigma_noise_real_checkpoints():
     covered = ~noise.sky
     covered[[0, -1]] = False  # the decoder excludes the first and last DESI pixels
     assert np.isfinite(w).all() and ((w > 0) == covered).all()
-    assert (spec[w == 0] == 1).all()
+    torch.manual_seed(0)
+    sigma = noise.sigma(np.full(200, 10.0))
+    filled = np.stack([np.interp(noise.wave, noise.wave[s > 0], s[s > 0]) for s in sigma])
+    gap = ((spec - flux) / filled)[w == 0]
+    assert abs(gap.mean()) < 0.01 and abs(gap.std() - 1) < 0.01
     pull = ((spec - flux) * np.sqrt(w))[w > 0]
     assert abs(pull.mean()) < 0.01 and abs(pull.std() - 1) < 0.01
