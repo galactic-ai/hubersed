@@ -1,110 +1,99 @@
-"""Do DESI galaxies and v2 mocks mix in each flow's latent space, or sit apart?
+"""How far are mock latents from DESI latents, per encoder and mock set?
 
-QUESTION: in each flow's standardised latent space, what fraction of the k nearest neighbours of a
-DESI galaxy are mocks, and of a mock are DESI, with and without S/N and z matching?
-HYPOTHESIS: none registered. With equal numbers and full mixing the other-set fraction is about 0.5;
-fully separate sets give 0.
-INPUTS: data/latents/mocks_v2/prospector_noise_spec_cuev2_<tag>latent_snr3.h5,
-data/latents/spender_spec_<tag>latent_snr3.h5, data/dataset_z_snr.npz,
-results/2026-11-09_mocks_v2_outliers/flows/flow_nsf_<tag>latent.pt,
-results/2026-11-14_emline_outlier_coverage/coverage.csv.
+QUESTION: what is the MMD^2 between DESI latents and each mock set's latents, against the value for
+two DESI samples, for old (S/N-flow) and new (sigma-flow) mock noise?
+HYPOTHESIS: sigma-flow noise brings the baseline mocks closer to DESI than S/N-flow noise does
+(lower MMD^2); a scratch coverage test on the cont encoders (2026-12-12) pointed the other way.
+INPUTS: data/latents/spender_spec_<enc>latent_snr3.h5 (DESI); mocks in data/latents/mocks_v2 (v2,
+S/N-flow noise), noised_cue_meanzero_wide (baseline, S/N-flow noise, the 310's) and mocks_cue_sigma_v1
+(baseline, sigma-flow noise); all S/N > 3.
 SEED: 0.
-COMMAND: ``uv run --no-sync python experiments/2026-11-14_latent_domain_gap/analysis.py``.
-RESULT: 2026-11-14, mixing.txt. DESI and mocks barely mix in any flow. Mean other-set fraction
-0.003-0.016 for DESI and 0.008-0.026 for mocks against 0.5, unchanged by S/N and z matching.
-Assumptions: Euclidean k = 15 in the flow-standardised space; 20,000 of each; cause not tested.
-FIGURES: none (mixing.txt).
+COMMAND: ``uv run python experiments/2026-11-14_latent_domain_gap/analysis.py``.
+RESULT: 2026-12-12, mmd.txt. MMD^2 0.35-0.61 for every encoder and mock set against 2-4e-5 for two
+DESI samples. Baseline with S/N noise is closest in all five encoders (0.35-0.50); sigma noise
+0.37-0.54 does not bring the mocks closer; v2 0.42-0.61.
+FIGURES: latent_pca.png (DESI and mock 68/95% contours on the first two DESI principal components);
+mmd.txt.
 """
 
-import h5py
+import corner
+import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
-import torch
-from sklearn.neighbors import NearestNeighbors
+from astropy.table import Table
+from scipy.spatial.distance import pdist
+from sklearn.decomposition import PCA
 
+from hubersed.detect.quantities import mmd2
 from hubersed.io.latents import load_latents
 from hubersed.paths import PATHS
+from hubersed.plotting.style import use_apj_style
 
-RES, DATA = PATHS["RESULTS"], PATHS["DATA"]
-OUT = RES / "2026-11-14_latent_domain_gap"
-FLOWS = RES / "2026-11-09_mocks_v2_outliers" / "flows"
-TAGS = ("6", "10", "15", "cont10", "cont15")
-N, K = 20000, 15
-SNR_EDGES = (3, 4, 5, 6, 8, 10, 15, 25, np.inf)
-Z_EDGES = np.round(np.arange(0.0, 0.65, 0.05), 2)
-
-
-def matched(rng, m_cell, d_cell, n):
-    """Return mock indices drawn to the cell counts of n random DESI cells."""
-    want = pd.Series(d_cell).value_counts()
-    out = []
-    for c, k in want.items():
-        pool = np.flatnonzero(m_cell == c)
-        if pool.size:
-            out.append(rng.choice(pool, k, replace=pool.size < k))
-    idx = np.concatenate(out)
-    return idx[:n] if idx.size >= n else idx
+L = PATHS["DATA"] / "latents"
+OUT = PATHS["RESULTS"] / "2026-11-14_latent_domain_gap"
+OUT.mkdir(parents=True, exist_ok=True)
+ENCODERS = ("6", "10", "15", "cont10", "cont15")
+MOCKS = {
+    "v2, S/N noise": "mocks_v2/prospector_noise_spec_cuev2_{}latent_snr3.h5",
+    "baseline, S/N noise": "noised_cue_meanzero_wide/prospector_noise_spec_cue_{}latent_snr3.h5",
+    "baseline, sigma noise": "mocks_cue_sigma_v1/prospector_noise_spec_cue_sigma_{}latent_snr3.h5",
+}
+N = 10_000
+use_apj_style()
 
 
-def mixing(x_mock, x_desi, x_query):
-    """Return other-set neighbour fractions of DESI, of mocks, and the mock fraction of queries."""
-    pool = np.vstack([x_mock, x_desi])
-    is_mock = np.r_[np.ones(len(x_mock), bool), np.zeros(len(x_desi), bool)]
-    nn = NearestNeighbors(n_neighbors=K + 1).fit(pool)
-    idx = nn.kneighbors(pool)[1][:, 1:]
-    frac_mock = is_mock[idx].mean(1)
-    q = is_mock[nn.kneighbors(x_query, n_neighbors=K)[1]].mean(1)
-    return frac_mock[~is_mock], 1 - frac_mock[is_mock], q
+# %% One space and one kernel per encoder: latents standardised by DESI, Gaussian kernel with the
+# median pairwise distance of the DESI sample as its width. A second, disjoint DESI sample gives
+# the MMD^2 of one distribution at this N.
+rows = []
+fig, axes = plt.subplots(len(MOCKS), len(ENCODERS), figsize=(7.1, 4.6))
+for j, enc in enumerate(ENCODERS):
+    rng = np.random.default_rng(0)
+    desi = load_latents(L / f"spender_spec_{enc}latent_snr3.h5")[0]
+    mu, sd = desi.mean(0), desi.std(0)
+    idx = rng.permutation(len(desi))
+    d1, d2 = ((desi[idx[k * N : (k + 1) * N]] - mu) / sd for k in (0, 1))
+    gamma = 1 / (2 * np.median(pdist(d1)) ** 2)
+    rows.append({"encoder": enc, "set": "DESI (null)", "mmd2": mmd2(d1, d2, gamma)})
+    pca = PCA(2).fit(d1)
+    for i, (name, pattern) in enumerate(MOCKS.items()):
+        mock = load_latents(L / pattern.format(enc))[0]
+        m = (mock[rng.choice(len(mock), N, replace=False)] - mu) / sd
+        rows.append({"encoder": enc, "set": name, "mmd2": mmd2(d1, m, gamma)})
 
+        ax = axes[i, j]
+        p_desi, p_mock = pca.transform(d1), pca.transform(m)
+        both = np.vstack([p_desi, p_mock])
+        extent = list(zip(both.min(0), both.max(0), strict=True))
+        for p, color in ((p_desi, "k"), (p_mock, "C0")):
+            corner.hist2d(
+                *p.T,
+                ax=ax,
+                color=color,
+                bins=50,
+                range=extent,
+                levels=(0.68, 0.95),
+                plot_datapoints=False,
+                plot_density=False,
+                no_fill_contours=True,
+            )
+        ax.set_xticks([])
+        ax.set_yticks([])
+        if i == 0:
+            ax.set_title(f"{enc}latent", fontsize=7)
+        if j == 0:
+            ax.set_ylabel(name, fontsize=6)
+fig.legend(
+    handles=[axes[0, 0].plot([], [], c)[0] for c in ("k", "C0")],
+    labels=["DESI", "mocks"],
+    loc="upper center",
+    bbox_to_anchor=(0.5, 1.04),
+    ncol=2,
+    fontsize=7,
+    frameon=False,
+)
+fig.savefig(OUT / "latent_pca.png", dpi=200, bbox_inches="tight")
 
-def pct(x):
-    """Return the mean and the 10/50/90 percentiles as text."""
-    return f"mean {x.mean():.3f}, 10/50/90 {' '.join(f'{v:.2f}' for v in np.percentile(x, [10, 50, 90]))}"
-
-
-def main():
-    """Write the mixing fractions per flow."""
-    OUT.mkdir(parents=True, exist_ok=True)
-    zs = np.load(DATA / "dataset_z_snr.npz")
-    snr_of = dict(zip(zs["tid"].tolist(), zs["snr"].tolist(), strict=True))
-    ids58 = pd.read_csv(
-        RES / "2026-11-14_emline_outlier_coverage" / "coverage.csv"
-    ).target_id.to_numpy(np.int64)
-    lines = [
-        f"N {N} DESI and {N} mocks, k {K}; values are fractions of neighbours from the other set"
-    ]
-    for tag in TAGS:
-        path = DATA / "latents" / "mocks_v2" / f"prospector_noise_spec_cuev2_{tag}latent_snr3.h5"
-        mock, _, _ = load_latents(path)
-        with h5py.File(path, "r") as h:
-            m_snr, m_z = h["snr_med"][:], h["zs"][:]
-        desi, dtid, _ = load_latents(DATA / "latents" / f"spender_spec_{tag}latent_snr3.h5")
-        with h5py.File(DATA / "latents" / f"spender_spec_{tag}latent_snr3.h5", "r") as h:
-            d_z = h["zs"][:]
-        d_snr = np.array([snr_of.get(int(t), np.nan) for t in dtid])
-        ck = torch.load(FLOWS / f"flow_nsf_{tag}latent.pt", weights_only=False, map_location="cpu")
-        mu, sd = ck["scaler_mean"], ck["scaler_scale"]
-        perm = np.random.default_rng(0).permutation(mock.shape[0])
-        tr = perm[mock.shape[0] // 10 :]
-        rng = np.random.default_rng(0)
-        di = rng.choice(np.flatnonzero(np.isfinite(d_snr)), N, replace=False)
-        cell = lambda s, z: np.digitize(s, SNR_EDGES) * 100 + np.digitize(z, Z_EDGES)  # noqa: E731
-        m_cell, d_cell = cell(m_snr[tr], m_z[tr]), cell(d_snr[di], d_z[di])
-        pos = {int(t): i for i, t in enumerate(dtid)}
-        q = (desi[[pos[int(t)] for t in ids58 if int(t) in pos]] - mu) / sd
-        xd = (desi[di] - mu) / sd
-        lines.append(f"\n{tag}latent")
-        for lab, mi in (("unmatched", rng.choice(tr.size, N, replace=False)),
-                        ("matched S/N and z", matched(rng, m_cell, d_cell, N))):  # fmt: skip
-            xm = (mock[tr[mi]] - mu) / sd
-            fd, fm, fq = mixing(xm, xd, q)
-            lines.append(f"  {lab} ({len(xm)} mocks): DESI {pct(fd)}; mocks {pct(fm)}")
-            lines.append(f"    58 outliers, mock fraction of neighbours: {pct(fq)}")
-        print(f"{tag} done", flush=True)
-    text = "\n".join(lines)
-    (OUT / "mixing.txt").write_text(text + "\n")
-    print(text)
-
-
-if __name__ == "__main__":
-    main()
+table = Table(rows)
+table["mmd2"].format = ".5f"
+table.meta["comments"] = [f"N {N} per set; unbiased MMD^2 against a DESI sample of {N}"]
+table.write(OUT / "mmd.txt", format="ascii.fixed_width_two_line", overwrite=True)
