@@ -1,13 +1,14 @@
 """Count the baseline mocks kept and dropped by the sigma-noise run, by reason and split.
 
-QUESTION: how many baseline Cue mocks drop out of mocks_cue_sigma_v1, and why?
-HYPOTHESIS: about 45-50% dropped, nearly all fainter than the flow's log10 A range.
+QUESTION: how many baseline Cue mocks drop out of mocks_cue_sigma_v2, and why?
+HYPOTHESIS: about 45-50% dropped, nearly all fainter than the flow's log10 A range; v2 as v1.
 INPUTS: data/prospector_model/prospector_stochastic_model_seds_cue_500000.h5 (the 310's mocks);
-data/datasets/mocks_cue_sigma_v1 (run.slurm); data/checkpoints/desi_logsigma_flow_10x128.pt.
+data/datasets/mocks_cue_sigma_v2 (run.slurm); data/checkpoints/desi_logsigma_flow_10x128.pt.
 SEED: 42, in scripts/make_prospector_noisy_sed.py.
 COMMAND: ``sbatch -A <account> experiments/2026-12-11_baseline_sigma_mocks/run.slurm`` (both steps).
-RESULT: 2026-12-11, counts.txt. Kept 255,054 of 500,000 (0.510); 228,534 below the log10 A range
-(0.457), 16,412 above (0.033), none failed normalization.
+RESULT: 2026-12-11, v1 at 7a30a2a (7780 px, counts_v1.txt). Kept 255,054 of 500,000 (0.510);
+228,534 below the log10 A range (0.457), 16,412 above (0.033), none failed normalization.
+v2 (7781 px, noise on pixels with no drawn sigma): pending.
 FIGURES: none (results/2026-12-11_baseline_sigma_mocks/counts.txt).
 """
 
@@ -43,7 +44,7 @@ reason = np.select(
     ["normalization failed", "below range", "above range"],
     "kept",
 )
-kept = np.sort(read_columns(D / "datasets" / "mocks_cue_sigma_v1", ["target_id"])["target_id"])
+kept = np.sort(read_columns(D / "datasets" / "mocks_cue_sigma_v2", ["target_id"])["target_id"])
 assert np.array_equal(kept, np.flatnonzero(reason == "kept"))
 split = assign_split(np.arange(z.size))
 tab = Table({"reason": np.unique(reason)})
