@@ -97,3 +97,25 @@ def compute_ivar(flux, snr):
     sigma = flux / snr
     ivar = 1.0 / (sigma**2)
     return ivar
+
+
+def median_snr(spec, w):
+    """Return the median per-pixel signal-to-noise ratio of each spectrum.
+
+    The per-pixel S/N is ``spec * sqrt(w)`` on pixels with ``w > 0``. For an even
+    number of such pixels the lower of the two middle values is returned, as
+    ``torch.nanmedian`` does.
+
+    Parameters
+    ----------
+    spec : torch.Tensor
+        Spectra, shape ``(N, L)``.
+    w : torch.Tensor
+        Inverse variances, shape ``(N, L)``. Pixels with ``w <= 0`` are skipped.
+
+    Returns
+    -------
+    torch.Tensor
+        Median S/N, shape ``(N,)``. NaN for a spectrum with no pixel with ``w > 0``.
+    """
+    return torch.nanmedian(torch.where(w > 0, spec * torch.sqrt(w), torch.nan), dim=1).values
