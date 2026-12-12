@@ -13,11 +13,14 @@ from nflows.transforms import (
 )
 
 
-def build_flow(method, dim, hidden, n_transforms, num_bins=8, tail_bound=10.0):
+def build_flow(
+    method, dim, hidden, n_transforms, num_bins=8, tail_bound=10.0, context_features=None
+):
     """Build a masked autoregressive flow with a standard normal base.
 
     Each block is one autoregressive transform followed by a random permutation of the
-    features.
+    features. With ``context_features``, every transform is conditioned on a context vector,
+    for example p(s_full | s_cont); pass the context to ``log_prob`` and ``sample``.
 
     Parameters
     ----------
@@ -34,6 +37,8 @@ def build_flow(method, dim, hidden, n_transforms, num_bins=8, tail_bound=10.0):
         Spline bins per transform, used only for ``"nsf"``.
     tail_bound : float
         Bound of the spline interval with linear tails, used only for ``"nsf"``.
+    context_features : int, optional
+        Length of the context vector. None gives an unconditional flow.
 
     Returns
     -------
@@ -50,9 +55,14 @@ def build_flow(method, dim, hidden, n_transforms, num_bins=8, tail_bound=10.0):
                     num_bins=num_bins,
                     tails="linear",
                     tail_bound=tail_bound,
+                    context_features=context_features,
                 )
             )
         else:
-            ts.append(MaskedAffineAutoregressiveTransform(features=dim, hidden_features=hidden))
+            ts.append(
+                MaskedAffineAutoregressiveTransform(
+                    features=dim, hidden_features=hidden, context_features=context_features
+                )
+            )
         ts.append(RandomPermutation(features=dim))
     return Flow(CompositeTransform(ts), StandardNormal([dim]))
