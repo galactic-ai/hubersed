@@ -8,6 +8,7 @@ units of A (1e-17 erg/s/cm^2/A). ``SigmaNoise`` uses both to add noise to mocks.
 
 import copy
 
+import astropy.units as u
 import numpy as np
 import torch
 from datasets import Value
@@ -18,11 +19,40 @@ from spender.flow import NeuralDensityEstimator
 from spender.instrument import get_skyline_mask
 from tqdm import tqdm
 
+from hubersed.conversion import to_flambda
+from hubersed.detect.quantities import normalize_spectra
 from hubersed.detect.utils import load_flow_checkpoint
 from hubersed.io.parquet import iter_batches
 
 N_WAVE = 7780  # mock pixels, the DESI grid without its last pixel
 SPLITS = ("train", "validation", "test")
+
+
+def normalize_mock_fluxes(fluxes, wavelength, z):
+    """Convert mock fluxes to DESI f_lambda units and divide each by its rest-frame median.
+
+    The median is taken over rest-frame 5300-5850 A, as ``normalize_spectra`` does.
+
+    Parameters
+    ----------
+    fluxes : np.ndarray
+        Mock fluxes in maggies, shape ``(N, L)``, as the mock h5 files store them.
+    wavelength : torch.Tensor
+        Observed wavelength in Angstrom, shape ``(L,)``.
+    z : np.ndarray
+        Mock redshifts, shape ``(N,)``.
+
+    Returns
+    -------
+    flux : torch.Tensor
+        Normalized f_lambda, shape ``(N, L)``.
+    norm : torch.Tensor
+        The median, A, in 1e-17 erg/s/cm^2/A, shape ``(N,)``. Zero where it fails.
+    good : torch.Tensor
+        True where the median is finite and not zero, shape ``(N,)``.
+    """
+    flambda = to_flambda(wavelength.numpy() * u.AA, fluxes * u.mgy).value
+    return normalize_spectra(torch.from_numpy(flambda), torch.tensor(z), wavelength, inplace=False)
 
 
 def logsigma_batches(source, target_id):

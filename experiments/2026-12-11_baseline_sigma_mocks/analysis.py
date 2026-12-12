@@ -11,16 +11,14 @@ RESULT: 2026-12-11, counts.txt. Kept 255,054 of 500,000 (0.510); 228,534 below t
 FIGURES: none (results/2026-12-11_baseline_sigma_mocks/counts.txt).
 """
 
-import astropy.units as u
 import h5py
 import numpy as np
 import torch
 from astropy.table import Table
 from spender.data.dataset import assign_split
 
-from hubersed.conversion import to_flambda
-from hubersed.detect.quantities import normalize_spectra
 from hubersed.io.parquet import read_columns
+from hubersed.mocks.noise import normalize_mock_fluxes
 from hubersed.paths import PATHS
 
 D = PATHS["DATA"]
@@ -36,9 +34,7 @@ with h5py.File(D / "prospector_model" / "prospector_stochastic_model_seds_cue_50
     z = h["priors/redshifts"][:]
     log_a = np.full(z.size, np.nan)
     for i in range(0, z.size, 1024):
-        flambda = to_flambda(wave.numpy() * u.AA, h["fluxes"][i : i + 1024] * u.mgy).value
-        zb = torch.tensor(z[i : i + 1024])
-        _, norm, good = normalize_spectra(torch.from_numpy(flambda), zb, wave, inplace=False)
+        _, norm, good = normalize_mock_fluxes(h["fluxes"][i : i + 1024], wave, z[i : i + 1024])
         log_a[i : i + 1024][good.numpy()] = np.log10(norm.numpy()[good.numpy()])
 
 # %% counts by reason and split; the kept set must equal the dataset's target_ids

@@ -16,7 +16,6 @@ sky-line pixels, as in the current noise; no sigma cap.
 """
 
 # %%
-import astropy.units as u
 import h5py
 import matplotlib.pyplot as plt
 import numpy as np
@@ -25,10 +24,8 @@ from astropy.table import Table
 from spender import load_model
 from spender.data.desi import DESI
 
-from hubersed.conversion import to_flambda
-from hubersed.detect.quantities import normalize_spectra
 from hubersed.io.parquet import read_columns
-from hubersed.mocks.noise import N_WAVE, SigmaNoise
+from hubersed.mocks.noise import N_WAVE, SigmaNoise, normalize_mock_fluxes
 from hubersed.paths import PATHS
 from hubersed.plotting.style import use_apj_style
 
@@ -57,8 +54,7 @@ with h5py.File(PATHS["DATA"] / "prospector_model" / "mocks_v2_500000.h5", "r") a
     wavelength = torch.tensor(h["wavelength"][:])
     fluxes, z, failed = (h[p][tid[order]][back] for p in ("fluxes", "priors/redshifts", "failed"))
 assert not failed.any()
-flambda = torch.from_numpy(to_flambda(wavelength.numpy() * u.AA, fluxes * u.mgy).value)
-flux, norm, good = normalize_spectra(flambda, torch.tensor(z), wavelength, inplace=False)
+flux, norm, good = normalize_mock_fluxes(fluxes, wavelength, z)
 assert good.all()
 flux, norm = flux[:, :N_WAVE].numpy(), norm.numpy()
 old = read_columns(NOISY, ["spec", "w", "z", "norm", "target_id"], split="test", target_id=tid)

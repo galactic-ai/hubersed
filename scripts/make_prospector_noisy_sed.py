@@ -12,16 +12,13 @@ import argparse
 import multiprocessing as mp
 from pathlib import Path
 
-import astropy.units as u
 import h5py
 import numpy as np
 import torch
 from spender.data.dataset import get_features, write_dataset
 from tqdm import tqdm
 
-from hubersed.conversion import to_flambda
-from hubersed.detect.quantities import normalize_spectra
-from hubersed.mocks.noise import N_WAVE, SigmaNoise
+from hubersed.mocks.noise import N_WAVE, SigmaNoise, normalize_mock_fluxes
 from hubersed.paths import PATHS
 
 CKPT = PATHS["DATA"] / "checkpoints"
@@ -53,9 +50,8 @@ def noisy_block(block):
     rng = np.random.default_rng(numpy_seed)
 
     i = block * BATCH
-    flambda = to_flambda(wavelength.numpy() * u.AA, h["fluxes"][i : i + BATCH] * u.mgy).value
-    z = torch.tensor(h["priors/redshifts"][i : i + BATCH])
-    flux, norm, good = normalize_spectra(torch.from_numpy(flambda), z, wavelength, inplace=False)
+    z = h["priors/redshifts"][i : i + BATCH]
+    flux, norm, good = normalize_mock_fluxes(h["fluxes"][i : i + BATCH], wavelength, z)
     norm, keep = norm.numpy(), good.numpy().copy()
     keep[keep] = noise.in_range(norm[keep])
     if not keep.any():
@@ -65,7 +61,7 @@ def noisy_block(block):
     return len(z), {
         "spec": spec.astype(np.float32),
         "w": w.astype(np.float32),
-        "z": z.numpy()[keep],
+        "z": z[keep],
         "zerr": np.zeros(keep.sum()),
         "norm": norm[keep],
         "target_id": np.arange(i, i + len(z))[keep],
