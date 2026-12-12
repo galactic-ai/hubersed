@@ -10,7 +10,8 @@ COMMAND: ``uv run python experiments/2026-12-11_sigma_flow/mock_noise.py``, wher
 mocks_cuev2_noised is.
 RESULT: 2026-12-11, code of c29ec87 (7780 px, no noise on sky-line pixels): chi2/N 1.2-1e3
 (sigma flow) against 1.2-4e15 (current); current sigma goes to 0 where the noise-free flux does.
-Full grid with noise on pixels with no drawn sigma: pending.
+Full grid with noise on pixels with no drawn sigma (6dc5ebe, on ls6, no TeX): chi2/N 1.17-987
+(sigma flow); current unchanged.
 FIGURES: mock_noise_<NN>_<target_id>.png, NN the mock's row in mock_noise.txt.
 Assumptions: the 15 mocks of the 2026-12-11 run, one random mock per cell of BGS-parent z tertiles
 and log10 A quintiles; mock and DESI norm on one scale; one flow draw per mock; current noise

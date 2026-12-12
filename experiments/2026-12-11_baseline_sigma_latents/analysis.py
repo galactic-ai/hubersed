@@ -8,7 +8,8 @@ SEED: none.
 COMMAND: ``bash experiments/2026-12-11_baseline_sigma_latents/encode.sh``, then this file.
 RESULT: 2026-12-12, v1 mocks (7780 px, 070ffdc, latents_v1.txt): 129,428 per encoder, the median
 S/N > 3 set. DESI 114,902 against 114,693 before; all old TARGETIDs kept with identical latents
-(cont15 max 1.4e-3, latent std 0.70); 209 spectra are new, cause not checked. v2 mocks: pending.
+(cont15 max 1.4e-3, latent std 0.70); 209 spectra are new, cause not checked. v2 mocks (7781 px,
+latents.txt): 129,432 per encoder, the median S/N > 3 set; DESI unchanged.
 FIGURES: none (results/2026-12-11_baseline_sigma_latents/latents.txt).
 """
 
