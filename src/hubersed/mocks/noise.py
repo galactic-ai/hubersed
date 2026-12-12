@@ -27,7 +27,7 @@ from hubersed.detect.quantities import normalize_spectra
 from hubersed.detect.utils import load_flow_checkpoint
 from hubersed.io.parquet import iter_batches
 
-N_WAVE = 7780  # mock pixels, the DESI grid without its last pixel
+N_WAVE = len(DESI._wave_obs)
 SPLITS = ("train", "validation", "test")
 
 

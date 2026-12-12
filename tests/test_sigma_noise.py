@@ -79,7 +79,7 @@ def test_sigma_noise_real_checkpoints():
     flux = np.ones((200, N_WAVE))
     spec, w = noise.add(flux, np.full(200, 10.0), np.random.default_rng(0))
     covered = ~noise.sky
-    covered[0] = False  # the decoder grid starts at the first DESI pixel, which it excludes
+    covered[[0, -1]] = False  # the decoder excludes the first and last DESI pixels
     assert np.isfinite(w).all() and ((w > 0) == covered).all()
     assert (spec[w == 0] == 1).all()
     pull = ((spec - flux) * np.sqrt(w))[w > 0]
