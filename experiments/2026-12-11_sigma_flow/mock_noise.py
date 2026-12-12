@@ -24,19 +24,17 @@ import torch
 from astropy.table import Table
 from spender import load_model
 from spender.data.desi import DESI
-from spender.instrument import get_skyline_mask
 
 from hubersed.conversion import to_flambda
 from hubersed.detect.quantities import normalize_spectra
-from hubersed.detect.utils import load_flow_checkpoint
 from hubersed.io.parquet import read_columns
+from hubersed.mocks.noise import N_WAVE, SigmaNoise
 from hubersed.paths import PATHS
 from hubersed.plotting.style import use_apj_style
 
 OUT = PATHS["RESULTS"] / "2026-12-11_sigma_flow"
 NOISY = PATHS["DATA"] / "datasets" / "mocks_cuev2_noised"
 CKPT = PATHS["DATA"] / "checkpoints"
-N_WAVE = 7780  # mock pixels, the DESI grid without its last pixel
 rng = np.random.default_rng(0)
 torch.manual_seed(0)
 
@@ -70,17 +68,8 @@ assert np.array_equal(old["target_id"], tid)
 assert np.allclose(old["norm"], norm, rtol=1e-6) and np.allclose(old["z"], z, atol=1e-6)
 
 # %% new noise: one flow draw at each mock's log10 A, decoded by the sigma spender
-nde, ck = load_flow_checkpoint(OUT / "flow.pt", map_location="cpu")
-c = torch.from_numpy((np.log10(norm)[:, None] - ck["log10_A_mean"]) / ck["log10_A_std"]).float()
-path = str(CKPT / "spender_desi_logsigma_10latent.pt")
-sigma_model = load_model(path, DESI(), map_location="cpu", weights_only=False).float().eval()
-with torch.no_grad():
-    s = nde.sample(1, context=c)[:, 0]
-    _, _, log_sigma, valid = sigma_model._forward(None, z=torch.zeros(len(tid)), s=s)
-use = valid[:, :N_WAVE].numpy() & ~get_skyline_mask(DESI._wave_obs)[:N_WAVE].numpy()
-sigma = np.where(use, 10.0 ** log_sigma[:, :N_WAVE].numpy() / norm[:, None], 0.0)
-w_new = np.divide(1.0, sigma**2, out=np.zeros_like(sigma), where=use)
-noise = {"current": (old["spec"], old["w"]), "sigma flow": (flux + rng.normal(0.0, sigma), w_new)}
+sigma_noise = SigmaNoise(OUT / "flow.pt", CKPT / "spender_desi_logsigma_10latent.pt")
+noise = {"current": (old["spec"], old["w"]), "sigma flow": sigma_noise.add(flux, norm, rng)}
 
 # %% 10latent reconstruction and chi2/N under each noise
 path = str(CKPT / "spender_asc_run_10latent_zmax.pt")
