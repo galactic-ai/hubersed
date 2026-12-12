@@ -3,17 +3,20 @@
 A spender autoencoder is trained on DESI log10 sigma spectra (``logsigma_batches`` builds its
 dataset). A flow, p(s | log10 A), is fitted to its latents (``encode_logsigma``,
 ``fit_sigma_flow``). Decoded at z = 0, a latent is log10 sigma on the DESI observed grid, in the
-units of A (1e-17 erg/s/cm^2/A). ``SigmaNoise`` uses both to add noise to mocks.
+units of A (1e-17 erg/s/cm^2/A). ``SigmaNoise`` uses both to add noise to mocks, and
+``write_noisy_mocks`` noises a mock h5 file into a spender dataset.
 """
 
 import copy
+import multiprocessing as mp
 
 import astropy.units as u
+import h5py
 import numpy as np
 import torch
 from datasets import Value
 from spender import load_model
-from spender.data.dataset import get_features
+from spender.data.dataset import get_features, write_dataset
 from spender.data.desi import DESI
 from spender.flow import NeuralDensityEstimator
 from spender.instrument import get_skyline_mask
@@ -319,3 +322,98 @@ class SigmaNoise:
         sigma = self.sigma(norm)
         w = np.divide(1.0, sigma**2, out=np.zeros_like(sigma), where=sigma > 0)
         return flux + rng.normal(0.0, sigma), w
+
+
+BLOCK = 1024  # mocks per worker task; the seeds follow the block index
+_W = {}  # per-worker state set by _init_noise_worker
+
+
+def _init_noise_worker(input_file, flow_file, spender_file, device, seed):
+    """Load the noise model and open the mock h5 in this worker, on one torch thread."""
+    torch.set_num_threads(1)
+    _W["noise"] = SigmaNoise(flow_file, spender_file, device=device)
+    _W["h5"] = h5py.File(input_file, "r")
+    _W["wavelength"] = torch.tensor(_W["h5"]["wavelength"][:])
+    _W["seed"] = seed
+
+
+def _noisy_block(block):
+    """Return the size of mock block ``block`` and its kept noisy mocks as dataset columns.
+
+    The columns are None when no mock of the block is kept.
+    """
+    h, noise, wavelength = _W["h5"], _W["noise"], _W["wavelength"]
+    torch_seed, numpy_seed = np.random.SeedSequence([_W["seed"], block]).spawn(2)
+    torch.manual_seed(int(torch_seed.generate_state(1)[0]))
+    rng = np.random.default_rng(numpy_seed)
+
+    i = block * BLOCK
+    z = h["priors/redshifts"][i : i + BLOCK]
+    flux, norm, good = normalize_mock_fluxes(h["fluxes"][i : i + BLOCK], wavelength, z)
+    norm, keep = norm.numpy(), good.numpy().copy()
+    keep[keep] = noise.in_range(norm[keep])
+    if not keep.any():
+        return len(z), None
+
+    spec, w = noise.add(flux[keep, :N_WAVE].numpy(), norm[keep], rng)
+    return len(z), {
+        "spec": spec.astype(np.float32),
+        "w": w.astype(np.float32),
+        "z": z[keep],
+        "zerr": np.zeros(keep.sum()),
+        "norm": norm[keep],
+        "target_id": np.arange(i, i + len(z))[keep],
+    }
+
+
+def write_noisy_mocks(
+    input_file, outdir, flow_file, spender_file, workers=1, device="cpu", seed=42
+):
+    """Add sigma-flow noise to the mocks of an h5 file and write a spender Parquet dataset.
+
+    Each mock gets one sigma spectrum drawn at its normalization A. Mocks whose normalization
+    fails or whose log10 A lies outside the flow's train range are dropped. ``target_id`` is
+    the mock's row in the h5 file. Blocks of ``BLOCK`` mocks run in worker processes, each
+    seeded from ``[seed, block]``, so the output does not depend on ``workers``.
+
+    Parameters
+    ----------
+    input_file : str or pathlib.Path
+        Mock h5 file with ``fluxes`` (maggies), ``wavelength`` (Angstrom) and
+        ``priors/redshifts``.
+    outdir : str or pathlib.Path
+        Dataset folder to write.
+    flow_file, spender_file : str or pathlib.Path
+        Sigma flow and sigma spender checkpoints, as ``SigmaNoise`` takes them.
+    workers : int, optional
+        Worker processes. The default is 1.
+    device : str, optional
+        Torch device of the flow and the decoder. The default is ``"cpu"``.
+    seed : int, optional
+        Base seed. The default is 42.
+
+    Returns
+    -------
+    dict
+        Number of mocks written per split.
+    """
+    with h5py.File(input_file, "r") as h:
+        n_mocks = len(h["priors/redshifts"])
+
+    def batches(pool):
+        """Yield the kept mocks of each block, in block order, and show the counts."""
+        n_seen = n_kept = 0
+        bar = tqdm(total=n_mocks, desc="noise")
+        for size, cols in pool.imap(_noisy_block, range(-(-n_mocks // BLOCK))):
+            n_seen += size
+            n_kept += 0 if cols is None else len(cols["target_id"])
+            bar.update(size)
+            bar.set_postfix(kept=n_kept, dropped=n_seen - n_kept)
+            if cols is not None:
+                yield cols
+
+    # spawn, not fork: torch in a forked child can hang
+    initargs = (input_file, flow_file, spender_file, device, seed)
+    with mp.get_context("spawn").Pool(workers, _init_noise_worker, initargs) as pool:
+        features = get_features(N_WAVE, ["target_id"])
+        return write_dataset(str(outdir), batches(pool), features, ["target_id"])
