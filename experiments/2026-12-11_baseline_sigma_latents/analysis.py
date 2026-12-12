@@ -2,13 +2,13 @@
 
 QUESTION: do re-encoded DESI latents match the existing ones, and are the mock latents the S/N > 3 set?
 HYPOTHESIS: DESI matches up to float differences of the device; 129,428 mocks per encoder.
-INPUTS: data/latents/desi_sv3_bright_v1 and data/latents/mocks_cue_sigma_v1 (encode.sh);
-data/latents/spender_spec_*latent_snr3.h5 (2026-06-10, cont15 2026-08-25); data/datasets/mocks_cue_sigma_v1.
+INPUTS: data/latents/desi_sv3_bright_v1 and data/latents/mocks_cue_sigma_v2 (encode.sh);
+data/latents/spender_spec_*latent_snr3.h5 (2026-06-10, cont15 2026-08-25); data/datasets/mocks_cue_sigma_v2.
 SEED: none.
 COMMAND: ``bash experiments/2026-12-11_baseline_sigma_latents/encode.sh``, then this file.
-RESULT: 2026-12-12, latents.txt. Mocks 129,428 per encoder, exactly the median S/N > 3 set. DESI
-114,902 against 114,693 before; all old TARGETIDs kept with identical latents (cont15 max 1.4e-3,
-latent std 0.70); 209 spectra are new, cause not checked.
+RESULT: 2026-12-12, v1 mocks (7780 px, 070ffdc, latents_v1.txt): 129,428 per encoder, the median
+S/N > 3 set. DESI 114,902 against 114,693 before; all old TARGETIDs kept with identical latents
+(cont15 max 1.4e-3, latent std 0.70); 209 spectra are new, cause not checked. v2 mocks: pending.
 FIGURES: none (results/2026-12-11_baseline_sigma_latents/latents.txt).
 """
 
@@ -27,7 +27,7 @@ OUT = PATHS["RESULTS"] / "2026-12-11_baseline_sigma_latents"
 # %% the mocks with median S/N > 3, from the dataset itself
 tid, snr = [], []
 for b in iter_batches(
-    PATHS["DATA"] / "datasets" / "mocks_cue_sigma_v1", ["spec", "w", "target_id"]
+    PATHS["DATA"] / "datasets" / "mocks_cue_sigma_v2", ["spec", "w", "target_id"]
 ):
     snr.append(median_snr(torch.from_numpy(b["spec"]), torch.from_numpy(b["w"])).numpy())
     tid.append(b["target_id"])
@@ -37,7 +37,7 @@ expected = np.sort(np.concatenate(tid)[np.concatenate(snr) > 3])
 rows = []
 for t in ("6", "10", "15", "cont10", "cont15"):
     _, mock_tid, _ = load_latents(
-        L / "mocks_cue_sigma_v1" / f"prospector_noise_spec_cue_sigma_{t}latent_snr3.h5"
+        L / "mocks_cue_sigma_v2" / f"prospector_noise_spec_cue_sigma_{t}latent_snr3.h5"
     )
     new, new_tid, _ = load_latents(L / "desi_sv3_bright_v1" / f"spender_spec_{t}latent_snr3.h5")
     old, old_tid, _ = load_latents(L / f"spender_spec_{t}latent_snr3.h5")
