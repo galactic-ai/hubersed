@@ -13,6 +13,8 @@ import torch
 from spender import load_model
 from spender.data import desi
 
+from hubersed.detect.quantities import median_snr
+
 SPLITS = ("train", "validation", "test")
 COLUMNS = ("spec", "w", "z", "target_id", "norm", "zerr")
 
@@ -103,12 +105,7 @@ def process_loader_h5(
 
             need_snr = encode_snr or store_snr or snr_min > 0
             snr_cpu = spec * torch.sqrt(w) if need_snr else None
-            # Median per-pixel S/N over good pixels.
-            med = (
-                torch.nanmedian(torch.where(w > 0, snr_cpu, torch.nan), dim=1).values
-                if snr_cpu is not None
-                else None
-            )
+            med = median_snr(spec, w) if need_snr else None
             keep = (med > snr_min) if snr_min > 0 else torch.ones(B, dtype=torch.bool)
             if not keep.any():
                 if (i + 1) % 50 == 0:
