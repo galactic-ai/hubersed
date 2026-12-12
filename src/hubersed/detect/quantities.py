@@ -1,6 +1,7 @@
-"""Normalize spectra the way spender expects."""
+"""Normalize spectra the way spender expects, and compare two samples."""
 
 import torch
+from sklearn.metrics.pairwise import rbf_kernel
 
 
 def normalize_spectra(
@@ -119,3 +120,26 @@ def median_snr(spec, w):
         Median S/N, shape ``(N,)``. NaN for a spectrum with no pixel with ``w > 0``.
     """
     return torch.nanmedian(torch.where(w > 0, spec * torch.sqrt(w), torch.nan), dim=1).values
+
+
+def mmd2(x, y, gamma):
+    """Return the unbiased MMD^2 of two samples with the kernel exp(-gamma |a - b|^2).
+
+    Parameters
+    ----------
+    x : numpy.ndarray
+        First sample, shape ``(n, d)``.
+    y : numpy.ndarray
+        Second sample, shape ``(m, d)``.
+    gamma : float
+        Inverse kernel width.
+
+    Returns
+    -------
+    float
+        The unbiased estimate of the squared maximum mean discrepancy.
+    """
+    n, m = len(x), len(y)
+    kxx, kyy = rbf_kernel(x, gamma=gamma), rbf_kernel(y, gamma=gamma)
+    cross = rbf_kernel(x, y, gamma=gamma).mean()
+    return (kxx.sum() - n) / (n * (n - 1)) + (kyy.sum() - m) / (m * (m - 1)) - 2 * cross
