@@ -6,7 +6,8 @@ INPUTS: data/prospector_model/prospector_stochastic_model_seds_cue_500000.h5 (th
 data/datasets/mocks_cue_sigma_v1 (run.slurm); data/checkpoints/desi_logsigma_flow_10x128.pt.
 SEED: 42, in scripts/make_prospector_noisy_sed.py.
 COMMAND: ``sbatch -A <account> experiments/2026-12-11_baseline_sigma_mocks/run.slurm`` (both steps).
-RESULT: pending.
+RESULT: 2026-12-11, counts.txt. Kept 255,054 of 500,000 (0.510); 228,534 below the log10 A range
+(0.457), 16,412 above (0.033), none failed normalization.
 FIGURES: none (results/2026-12-11_baseline_sigma_mocks/counts.txt).
 """
 
