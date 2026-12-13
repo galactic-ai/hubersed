@@ -13,56 +13,8 @@ Assumptions: the dataset_z_snr.npz S/N is the latent cut S/N (they agree to 0.00
 FIGURES: none (table only).
 """
 
-# %%
-from collections import Counter
-
-import numpy as np
-from astropy.io import fits
-from astropy.table import Table
-
-from hubersed.paths import PATHS
-
-OUT = PATHS["RESULTS"] / "2026-11-10_prescreen_replay"
-STEPS = {
-    0: "kept",
-    1: "not encoded (S/N <= 3)",
-    2: "no fastspecfit row",
-    3: "z outside 0.01-0.6",
-    4: "pipeline z disagrees",
-    5: "Gaia star",
-    6: "SGA",
-    7: "PSF + no gas",
-    8: "BPT AGN",
-    9: "shred",
-}
-
-tang = np.loadtxt(OUT / "tang_desi_targetid.txt", dtype=np.int64, comments="#")
-zp = Table.read(OUT / "tang_zpix.fits")
-st = np.load(OUT / "prescreen_steps.npz")
-meta = fits.open(PATHS["DATA"] / "fastspec-iron-sv3-bright.fits")["METADATA"].data
-lines = [f"Tang targets {tang.size}; DR1 spectra {len(zp)}"]
-
-# %% DR1 spectra by survey and program
-for (s, p), n in Counter(zip(zp["survey"], zp["program"], strict=True)).most_common():
-    lines.append(f"  spectra {s:8s} {p:7s} {n:5d}")
-sv3b = np.isin(tang, np.asarray(meta["TARGETID"]))
-lines.append(f"with an SV3 bright spectrum (fastspecfit VAC): {sv3b.sum()}")
-
-# %% step that removes each SV3 bright target
-idx = {int(t): j for j, t in enumerate(st["tid"])}
-inset = np.array([int(t) in idx for t in tang])
-lines.append(f"SV3 bright but not in dataset_z_snr (254,976): {np.sum(sv3b & ~inset)}")
-j = np.array([idx[int(t)] for t in tang[sv3b & inset]])
-for s, name in STEPS.items():
-    lines.append(f"  step {s} {name:24s} {np.sum(st['step'][j] == s):4d}")
-low = j[st["step"][j] == 1]
-q = np.percentile(st["snr"][low], [5, 50, 95])
-qz = np.percentile(st["z"][low], [5, 50, 95])
-lines.append(
-    f"step 1 targets: S/N p5 {q[0]:.2f} p50 {q[1]:.2f} p95 {q[2]:.2f}; "
-    f"z p5 {qz[0]:.3f} p50 {qz[1]:.3f} p95 {qz[2]:.3f}"
+# ruff: noqa: E402
+raise SystemExit(
+    "Retired 2026-12-12: the Gaia DR3, SGA and PSF weak-gas screens are dropped; the sample "
+    "cuts are in experiments/2026-12-12_factorized_outlier_flows/sample.py."
 )
-
-text = "\n".join(lines)
-print(text)
-(OUT / "analysis.txt").write_text(text + "\n")
