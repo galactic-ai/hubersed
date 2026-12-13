@@ -1,50 +1,8 @@
-"""Load continuum-flow scores, classify sources and read screen CSVs.
-
-The sample itself is built by ``scripts/build_cont_outlier_sample.py``.
-"""
-
-import csv
-from pathlib import Path
+"""Continuum-flow latent tags and a line-based source class."""
 
 import numpy as np
-import torch
-from scipy.stats import rankdata
 
 TAGS = ("cont10latent", "cont15latent")
-
-
-def flow_scores(tag, flow_dir):
-    """Load the DESI flow scores for one tag.
-
-    Parameters
-    ----------
-    tag : str
-        Latent tag in the file name ``desi_outliers_flow_nsf_<tag>_snr3.pt``.
-    flow_dir : str or Path
-        Directory holding that file.
-
-    Returns
-    -------
-    lp : dict
-        Log probability keyed by TARGETID.
-    pct : dict
-        Rank percentile of the log probability among all DESI galaxies, keyed by TARGETID.
-        Low values are the least likely galaxies.
-    outliers : set of int
-        TARGETIDs the flow flagged as outliers.
-    threshold : float
-        Log probability threshold used for the outliers.
-    """
-    d = torch.load(Path(flow_dir) / f"desi_outliers_flow_nsf_{tag}_snr3.pt", weights_only=False)
-    tid = np.asarray(d["desi_target_ids"], np.int64)
-    lp = np.asarray(d["log_p_desi"], np.float64)
-    pct = rankdata(lp, "average") / len(lp)
-    return (
-        dict(zip(tid.tolist(), lp, strict=True)),
-        dict(zip(tid.tolist(), pct, strict=True)),
-        set(int(x) for x in d["outlier_target_ids"]),
-        float(d["threshold"]),
-    )
 
 
 LAM_MAX = 9824.0  # DESI red-arm cutoff; Halpha 6563 leaves it at z = 0.497
@@ -97,29 +55,3 @@ def source_class(S, i, z):
     if strong > 5 and nspec >= 2:
         return "emission"
     return "weak-em" if strong > 3 else "continuum"
-
-
-def read_screen(path, value_col=None):
-    """Read a screen CSV with target_id and flagged columns.
-
-    A missing file raises on purpose, so a screen cannot be skipped silently.
-
-    Parameters
-    ----------
-    path : str or Path
-        CSV written by contam_screens.py or agn_star_screen.py.
-    value_col : str, optional
-        Column to return as floats for every row.
-
-    Returns
-    -------
-    flag : set of int
-        TARGETIDs whose flagged column is ``"True"``.
-    vals : dict
-        value_col keyed by TARGETID, or empty when value_col is None.
-    """
-    with open(path, newline="") as fh:
-        rows = list(csv.DictReader(fh))
-    flag = {int(r["target_id"]) for r in rows if r["flagged"] == "True"}
-    vals = {int(r["target_id"]): float(r[value_col]) for r in rows} if value_col else {}
-    return flag, vals
