@@ -1,7 +1,9 @@
-"""Fit the flows of both latent pairs, five seeds each, on the S/N > 3 sigma mocks.
+"""Fit the flows of both latent pairs, five seeds each, on the S/N > 3 MILES + Cue mocks.
 
 CHANGE: from 2026-12-12_factorized_outlier_flows, adds the cont10 pair, q(cont10) and
 q(10 | cont10), to the cont15 pair, and fits every flow with five seeds for a seed-mean score.
+Since 5e597c6 it trains on the new MILES + Cue training mocks (90% fit, 10% stop), calibrates on
+the separate DESI-redshift calibration mocks of 2026-12-13_desi_matched_mocks, and runs 1200 epochs.
 COMMAND: ``uv run python experiments/2026-12-13_both_pairs_outlier_list/fit.py split``, then on a
 GPU node ``... fit.py fit <set> <seed>`` for each set in SETS and seed 0 to 4.
 """
@@ -15,7 +17,6 @@ from sklearn.preprocessing import StandardScaler
 
 from hubersed.detect.flow_model import build_flow
 from hubersed.io.latents import load_latents
-from hubersed.io.parquet import read_columns
 from hubersed.paths import PATHS
 
 L = PATHS["DATA"] / "latents"
@@ -24,7 +25,7 @@ SETS = ("cont15", "15", "cont10", "10")
 CONTEXT = {"cont15": None, "15": "cont15", "cont10": None, "10": "cont10"}
 # the settings of 2026-12-12_factorized_outlier_flows/fit.py
 SETTINGS = {"hidden": 128, "n_transforms": 10, "num_bins": 10, "batch": 4096, "lr": 1e-3}
-EPOCHS = 800
+EPOCHS = 1200
 
 
 def paired(folder, name):
@@ -47,25 +48,17 @@ def paired(folder, name):
 
 
 def split():
-    """Step 1. Pair the latents, split the mocks as 2026-12-12 and scale each set on the fit rows.
+    """Step 1. Pair the latents, split the training mocks and scale each set on the fit rows.
 
-    Splits: fit (train minus a 10% stop slice), stop (picks the epoch) and calibration
-    (validation and test). Writes latents.npz with part 0 fit, 1 stop, 2 calibration.
+    The training mocks give fit (90%) and stop (a random 10% that picks the epoch); every
+    calibration mock is calibration. Writes latents.npz with part 0 fit, 1 stop, 2 calibration.
     """
-    mock = paired("mocks_cue_sigma_v2", "prospector_noise_spec_cue_sigma_{}latent_snr3.h5")
+    name = "prospector_noise_spec_miles_cue_{}latent_snr3.h5"
+    train, cal = (paired(f"mocks_miles_cue_{k}", name) for k in ("train", "cal"))
     desi = paired("desi_sv3_bright_v1", "spender_spec_{}latent_snr3.h5")
-    folder = PATHS["DATA"] / "datasets" / "mocks_cue_sigma_v2"
-    rows = {
-        s: np.isin(mock["tid"], read_columns(folder, ["target_id"], split=s)["target_id"])
-        for s in ("train", "validation", "test")
-    }
-    assert (sum(rows.values()) == 1).all()
-    train = np.flatnonzero(rows["train"])
-    stop = np.zeros(len(mock["tid"]), bool)
-    stop[np.random.default_rng(0).choice(train, len(train) // 10, replace=False)] = True
-    part = np.select([rows["train"] & ~stop, stop], [0, 1], 2).astype(np.int8)
-    old = np.load(PATHS["RESULTS"] / "2026-12-12_factorized_outlier_flows" / "latents.npz")
-    assert np.array_equal(old["cal_tid"], mock["tid"][part == 2]), "split differs from 2026-12-12"
+    mock = {k: np.concatenate([train[k], cal[k]]) for k in train}
+    part = np.r_[np.zeros(len(train["tid"])), np.full(len(cal["tid"]), 2)].astype(np.int8)
+    part[np.random.default_rng(0).choice(len(train["tid"]), len(train["tid"]) // 10, False)] = 1
     out = {"mock_tid": mock["tid"], "mock_part": part, "mock_cov": mock["cov"]}
     out.update({"desi_tid": desi["tid"], "desi_cov": desi["cov"]})
     for s in SETS:

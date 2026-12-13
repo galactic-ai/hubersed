@@ -2,15 +2,12 @@
 
 QUESTION: which DESI galaxies does the sum of the four five-seed mean scores flag at FDR 10% against
 mocks weighted to DESI's (z, S/N), and how many listed galaxies are outliers at least?
-HYPOTHESIS: about 3,000 names, as for the same design in the scratch study, most in every
+HYPOTHESIS: about 3,000 names, as with the old mocks (3,111 at 5e597c6), most in every
 leave-one-seed-out list.
-INPUTS: latents.npz (fit.py), scores.npz (score.py), weights.npz (weights.py); 12-12 sample.npz.
+INPUTS: latents.npz (fit.py), scores.npz (score.py), weights.npz of 2026-12-13_desi_matched_mocks.
 SEED: 0 (null envelope draws).
 COMMAND: ``uv run python experiments/2026-12-13_both_pairs_outlier_list/analysis.py``.
-RESULT: 2026-12-13, weighted BH names 3,111 at q = 0.1 (1,777 at 0.05; plain 798); at least 1,994
-are outliers (95%); leave-one-seed-out 2,965-3,295, 2,728 in all five; pair union at q/2 2,143.
-Assumptions: the classifier weights are close to exact (weighted BH is valid only asymptotically),
-and the null is the old MILES training mocks.
+RESULT: pending (new MILES + Cue mocks). Old mocks at 5e597c6: 3,111 at q = 0.1.
 FIGURES: pending (step 6).
 """
 
@@ -25,12 +22,15 @@ OUT = PATHS["RESULTS"] / "2026-12-13_both_pairs_outlier_list"
 SETS = ("cont15", "15", "cont10", "10")
 SEEDS = (0, 1, 2, 3, 4)
 Q = 0.1
-sc, lat, wt = (np.load(OUT / f) for f in ("scores.npz", "latents.npz", "weights.npz"))
+sc, lat = (np.load(OUT / f) for f in ("scores.npz", "latents.npz"))
+wt = np.load(PATHS["RESULTS"] / "2026-12-13_desi_matched_mocks" / "weights.npz")
 keep = np.isin(sc["desi_tid"], wt["desi_tid"])  # the 111,406 of the 12-12 quality cuts
 assert np.array_equal(sc["desi_tid"][keep], wt["desi_tid"])
 assert np.array_equal(sc["desi_tid"], lat["desi_tid"])
 cal = sc["mock_part"] == 2
-wc, wd = wt["mock_w"][cal], wt["desi_w"]
+o = np.argsort(wt["cal_tid"])
+assert np.array_equal(wt["cal_tid"][o], sc["mock_tid"][cal])
+wc, wd = wt["cal_w"][o], wt["desi_w"]
 
 
 def pvalues(sets=SETS, seeds=SEEDS):

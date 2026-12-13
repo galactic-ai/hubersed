@@ -5,7 +5,7 @@
 #SBATCH -o results/2026-12-13_both_pairs_outlier_list/fits_%A_%a.log
 # Fit the 20 flows of fit.py (four latent sets, seeds 0 to 4) on the three A100s of one node.
 # As an array of n tasks, task k fits every n-th flow from k, so n nodes share the 20.
-# Submit from the repository root, for example sbatch -p gpu-a100 -t 04:00:00 fits.slurm,
+# Submit from the repository root, for example sbatch -p gpu-a100 -t 07:00:00 fits.slurm,
 # after fit.py split has written latents.npz.
 set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"
