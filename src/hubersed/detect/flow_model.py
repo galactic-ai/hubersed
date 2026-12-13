@@ -1,7 +1,4 @@
-"""Build normalizing flows over latent vectors.
-
-Training, DESI scoring and the outlier cut are run by ``scripts/get_outliers_flow.py``.
-"""
+"""Build normalizing flows over latent vectors."""
 
 from nflows.distributions import StandardNormal
 from nflows.flows import Flow

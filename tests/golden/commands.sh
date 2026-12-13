@@ -21,9 +21,7 @@ for script in \
     experiments/2026-08-25_compare_alf_solar_scaled/analysis.py \
     scripts/make_model_seds.py \
     scripts/run_map_fits_outliers.py \
-    scripts/get_latent_space.py \
-    scripts/get_outliers.py scripts/get_outliers_flow.py scripts/combine_flow_outliers.py \
-    scripts/plot_latent_umap_score.py; do
+    scripts/get_latent_space.py; do
     uv run python $script --help > /dev/null || { echo "smoke failed: $script"; exit 1; }
 done
 echo "golden outputs written to $OUT"
