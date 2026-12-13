@@ -19,6 +19,8 @@ if __name__ == "__main__":
     ap.add_argument("--outdir", type=Path, required=True, help="Parquet dataset to write")
     ap.add_argument("--device", default="cpu", help="cpu, mps or cuda, for the flow and decoder")
     ap.add_argument("--workers", type=int, default=1, help="worker processes")
+    ap.add_argument("--seed", type=int, default=42, help="base seed of the noise blocks")
+    ap.add_argument("--start", type=int, default=0, help="target_id of the first mock")
     args = ap.parse_args()
 
     counts = write_noisy_mocks(
@@ -28,5 +30,7 @@ if __name__ == "__main__":
         CKPT / "spender_desi_logsigma_10latent.pt",
         workers=args.workers,
         device=args.device,
+        seed=args.seed,
+        start=args.start,
     )
     print(f"wrote {sum(counts.values())} mocks to {args.outdir}, split counts {counts}")
