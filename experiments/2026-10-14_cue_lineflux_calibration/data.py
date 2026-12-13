@@ -10,7 +10,7 @@ from astropy.io import fits
 from astropy.table import Table
 from astroquery.utils.tap.core import TapPlus
 
-from hubersed.detect.sky_screens import DL_TAP, query
+from hubersed.io.tap import DL_TAP, query
 from hubersed.paths import PATHS
 
 OUT = PATHS["RESULTS"] / "2026-10-14_cue_lineflux_calibration"

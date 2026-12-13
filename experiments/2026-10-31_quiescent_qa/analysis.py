@@ -19,7 +19,7 @@ import numpy as np
 from astropy.io import fits
 from astroquery.utils.tap.core import TapPlus
 
-from hubersed.detect.sky_screens import DL_TAP, query
+from hubersed.io.tap import DL_TAP, query
 from hubersed.paths import PATHS
 
 OUT = PATHS["RESULTS"] / "2026-10-31_quiescent_qa"

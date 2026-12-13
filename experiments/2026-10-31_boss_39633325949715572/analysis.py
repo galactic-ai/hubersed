@@ -134,7 +134,7 @@ def neighbour_checks():
     """Return the petal neighbours' redshifts and their ratios in other exposures of the same file."""
     from astroquery.utils.tap.core import TapPlus
 
-    from hubersed.detect.sky_screens import DL_TAP, query
+    from hubersed.io.tap import DL_TAP, query
 
     d = np.load(OUT / f"{TID}_neighbours.npz")
     expid, petal = int(d["EXPID"][0]), int(d["PETAL_LOC"][0])

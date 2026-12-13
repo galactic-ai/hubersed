@@ -12,7 +12,7 @@ from astropy.io import fits
 from astropy.table import Table, join, vstack
 from astroquery.utils.tap.core import TapPlus
 
-from hubersed.detect.sky_screens import DL_TAP, query
+from hubersed.io.tap import DL_TAP, query
 from hubersed.paths import PATHS
 
 OUT = PATHS["RESULTS"] / "2026-12-12_factorized_outlier_flows"

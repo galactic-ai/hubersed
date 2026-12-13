@@ -76,7 +76,7 @@ def emfit(tid):
     """Return lines of the EmFit DR1 narrow-line values, queried from Data Lab."""
     from astroquery.utils.tap.core import TapPlus
 
-    from hubersed.detect.sky_screens import DL_TAP, query
+    from hubersed.io.tap import DL_TAP, query
 
     q = f"SELECT * FROM desi_dr1.emfit WHERE targetid = {tid}"
     t = query(lambda: TapPlus(url=DL_TAP).launch_job(q).get_results())

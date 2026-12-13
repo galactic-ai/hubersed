@@ -17,7 +17,7 @@ import numpy as np
 from astropy.table import Table
 from astroquery.utils.tap.core import TapPlus
 
-from hubersed.detect.sky_screens import DL_TAP, query
+from hubersed.io.tap import DL_TAP, query
 from hubersed.paths import PATHS
 
 TID = 39633322464249559
