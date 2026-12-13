@@ -9,6 +9,8 @@ Before 2026-12-11 the parameters were drawn first into an npz by get_stochastic_
 import argparse
 from pathlib import Path
 
+import numpy as np
+
 from hubersed.mocks.seds import write_mock_seds
 
 if __name__ == "__main__":
@@ -22,7 +24,9 @@ if __name__ == "__main__":
     p.add_argument("-f", "--force", action="store_true", help="overwrite the h5 if it exists")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--chunk-size", type=int, default=500)
+    p.add_argument("--z", type=Path, help="npy file of one redshift per mock (default: uniform)")
     args = p.parse_args()
     if args.out.exists() and not args.force:
         raise SystemExit(f"refusing to overwrite {args.out}; pass --force if you mean it")
-    write_mock_seds(args.out, args.sample_size, args.seed, args.workers, args.chunk_size)
+    z = None if args.z is None else np.load(args.z)
+    write_mock_seds(args.out, args.sample_size, args.seed, args.workers, args.chunk_size, z)

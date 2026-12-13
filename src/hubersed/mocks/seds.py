@@ -45,15 +45,17 @@ def _setup_process():
     os.environ.setdefault("XLA_FLAGS", "--xla_force_host_platform_device_count=1")
 
 
-def draw_params(index, seed):
+def draw_params(index, seed, z=None):
     """Return the parameters of mock ``index`` with every free value drawn from its prior.
 
     The generator is seeded with ``[seed, index]``, so each mock gets the same draw whatever the
     number of workers or the order they finish in. It draws z first, then each free parameter in
-    name order, then logsfr_ratios from the normal prior the hyperparameters set.
+    name order, then logsfr_ratios from the normal prior the hyperparameters set. A given z
+    replaces the drawn one; the draw is still made, so the random stream is the same.
     """
     rng = np.random.default_rng([seed, index])
-    params = baseline_params(rng.uniform(*Z_RANGE))
+    z_drawn = rng.uniform(*Z_RANGE)
+    params = baseline_params(z_drawn if z is None else z)
     for name in sorted(params):
         p = params[name]
         if p.get("isfree") and name != "logsfr_ratios":
@@ -91,9 +93,9 @@ def make_obs():
     return obs
 
 
-def one_mock(index, seed):
+def one_mock(index, seed, z=None):
     """Return the model of mock ``index`` after its prediction, and its flux on the DESI grid."""
-    model = HyperSpecModel(configuration=draw_params(index, seed))
+    model = HyperSpecModel(configuration=draw_params(index, seed, z))
     # sigma_smooth applied by Prospector; lines injected because obs carries flux
     preds, _ = model.predict(model.theta, [make_obs()], sps=_get_sps())
     # The DESI LSF is applied here because MILES is coarser than DESI, which
@@ -101,10 +103,10 @@ def one_mock(index, seed):
     return model, _get_resolution_matrix().dot(preds[0])
 
 
-def _init_worker(seed):
-    """Set up this process and store the seed in its ``_S``."""
+def _init_worker(seed, z=None):
+    """Set up this process and store the seed and the given redshifts in its ``_S``."""
     _setup_process()
-    _S["seed"] = seed
+    _S["seed"], _S["z"] = seed, z
 
 
 def worker_block(start, stop):
@@ -123,7 +125,8 @@ def worker_block(start, stop):
     line_lum : np.ndarray
         Dust attenuated nebular line luminosities in erg/s, float32.
     """
-    rows = [one_mock(i, _S["seed"]) for i in range(start, stop)]
+    z = _S["z"]
+    rows = [one_mock(i, _S["seed"], None if z is None else z[i]) for i in range(start, stop)]
     flux = np.array([spec for _, spec in rows], dtype=np.float32)
     theta = np.array([model.theta for model, _ in rows])
     z = np.array([float(model.params["zred"][0]) for model, _ in rows])
@@ -131,7 +134,7 @@ def worker_block(start, stop):
     return start, stop, flux, theta, z, line_lum
 
 
-def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500):
+def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None):
     """Compute every mock in worker processes and write the h5 file.
 
     Parameters
@@ -146,37 +149,42 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500):
         Number of worker processes.
     chunk_size : int, optional
         Mocks per task.
+    z : numpy.ndarray, optional
+        Redshift of each mock, length n. By default each mock draws z uniformly in Z_RANGE.
 
     Returns
     -------
     pathlib.Path
         The file written.
     """
+    if z is not None and len(z) != n:
+        raise ValueError(f"z has {len(z)} values for {n} mocks")
     _setup_process()
-    _init_worker(seed)
-    model, _ = one_mock(0, seed)  # labels and line wavelengths, the same for every mock
+    _init_worker(seed, z)
+    model, _ = one_mock(0, seed, None if z is None else z[0])  # labels and line wavelengths
     labels = model.theta_labels()
     n_wave, n_lines = DESI_WAV.size, len(model._eline_wave)
 
     with h5py.File(out_file, "w") as hf:
         hf.attrs.update(seed=seed, sample_size=n, sfh_mean="zero", theta_labels=labels)
+        hf.attrs["z_given"] = z is not None
         hf.create_dataset("wavelength", data=DESI_WAV, compression="gzip")
         hf.create_dataset("line_wave", data=np.asarray(model._eline_wave, float))
         flux = hf.create_dataset("fluxes", (n, n_wave), np.float32, compression="gzip")
         theta = hf.create_dataset("priors/theta", (n, len(labels)), np.float64)
-        z = hf.create_dataset("priors/redshifts", (n,), np.float64)
+        zs = hf.create_dataset("priors/redshifts", (n,), np.float64)
         lum = hf.create_dataset("priors/line_lum", (n, n_lines), np.float32, compression="gzip")
 
         blocks = [(s, min(s + chunk_size, n)) for s in range(0, n, chunk_size)]
         # spawn, not fork. A forked child can deadlock in JAX, which Cue uses.
         ctx = mp.get_context("spawn")
         with (
-            ProcessPoolExecutor(workers, ctx, _init_worker, (seed,)) as ex,
+            ProcessPoolExecutor(workers, ctx, _init_worker, (seed, z)) as ex,
             tqdm(total=n, desc="spectra") as bar,
         ):
             for fut in as_completed([ex.submit(worker_block, s, e) for s, e in blocks]):
                 start, stop, *out = fut.result()
-                flux[start:stop], theta[start:stop], z[start:stop], lum[start:stop] = out
+                flux[start:stop], theta[start:stop], zs[start:stop], lum[start:stop] = out
                 bar.update(stop - start)
 
     print(f"Saved {n} baseline mocks to {out_file}")
