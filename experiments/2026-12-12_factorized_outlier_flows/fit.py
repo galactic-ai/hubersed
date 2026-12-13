@@ -120,6 +120,8 @@ np.savez(
     cal_tid=mock_tid[cal],
     cal_c=zc[cal],
     cal_f=zf[cal],
+    stop_c=zc[stop],
+    stop_f=zf[stop],
     desi_tid=desi_tid,
     desi_c=scale_c.transform(desi_c).astype(np.float32),
     desi_f=scale_f.transform(desi_f).astype(np.float32),
