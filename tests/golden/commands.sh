@@ -21,8 +21,6 @@ for script in \
     experiments/2026-08-25_compare_alf_solar_scaled/analysis.py \
     scripts/make_model_seds.py \
     scripts/run_map_fits_outliers.py \
-    scripts/agn_star_screen.py scripts/build_cont_outlier_sample.py \
-    scripts/contam_screens.py scripts/simbad_screen.py \
     scripts/get_latent_space.py \
     scripts/get_outliers.py scripts/get_outliers_flow.py scripts/combine_flow_outliers.py \
     scripts/plot_latent_umap_score.py; do
