@@ -14,10 +14,6 @@ from pathlib import Path
 
 import numpy as np
 
-from hubersed.paths import PATHS
-
-CACHE_DIR = PATHS["DATA"] / "ssp_cache"
-
 
 def _fsps_internals():
     """Return the fsps module and its driver, checking the fork names this module uses."""

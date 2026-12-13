@@ -17,7 +17,6 @@ LIBRARIES = {
 }
 
 # kept for backward compatibility
-MILES_FWHM_A = LIBRARIES["miles"]["fwhm_A"]
 MILES_LAM_MIN, MILES_LAM_MAX = LIBRARIES["miles"]["window"]
 
 

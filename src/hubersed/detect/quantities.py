@@ -78,28 +78,6 @@ def normalize_spectra(
     return flambda, norms, good_mask
 
 
-def compute_ivar(flux, snr):
-    """Return the inverse variance implied by a flux and a signal-to-noise ratio.
-
-    The noise is ``flux / snr`` and the inverse variance is one over its square.
-
-    Parameters
-    ----------
-    flux : torch.Tensor
-        Flux values.
-    snr : torch.Tensor
-        Signal-to-noise ratio values.
-
-    Returns
-    -------
-    ivar : torch.Tensor
-        Inverse variance values.
-    """
-    sigma = flux / snr
-    ivar = 1.0 / (sigma**2)
-    return ivar
-
-
 def median_snr(spec, w):
     """Return the median per-pixel signal-to-noise ratio of each spectrum.
 
