@@ -9,6 +9,6 @@ OUTPUT: results/2026-11-10_prescreen_replay/prescreen_steps.npz (step 0 kept, el
 # ruff: noqa: E402
 raise SystemExit(
     "Retired 2026-12-12: the Gaia DR3, SGA and PSF weak-gas screens are dropped; the sample "
-    "cuts are in experiments/2026-12-12_factorized_outlier_flows/sample.py. The BPT AGN screen is "
+    "cuts are in scripts/quality_cuts.py. The BPT AGN screen is "
     "retired too. The shred code here is kept as the reference for that cut."
 )

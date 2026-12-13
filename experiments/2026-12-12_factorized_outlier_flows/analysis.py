@@ -4,11 +4,11 @@ QUESTION: at FDR 5% (BH on conformal p-values of -log p(s_cont15) p(s_15 | s_con
 galaxies are outliers, and does the continuum or the lines-given-continuum part flag them?
 HYPOTHESIS: flags concentrate in the lines-given-continuum part (fixed N/O, no DIG, no AGN in mocks).
 INPUTS: results/2026-12-12_factorized_outlier_flows/flows.pt and latents.npz (fit.py, on
-mocks_cue_sigma_v2), sample.npz (sample.py, the DESI cuts).
+mocks_cue_sigma_v2), sample.npz (scripts/quality_cuts.py, the DESI cuts).
 SEED: 0 (fit.py; flow samples in analysis.py).
 COMMAND: ``uv run python experiments/2026-12-12_factorized_outlier_flows/analysis.py``.
 RESULT: 2026-12-12; q_c trained on the Mac cpu, q_fc on an A100 (one-cycle, 800 epochs each). Stop-slice
-C2ST 0.511 (q_c), 0.514 (q_fc). On the 111,406 of sample.py BH q = 0.05 flags none: 43 sit at the p
+C2ST 0.511 (q_c), 0.514 (q_fc). On the 111,406 of quality_cuts.py BH q = 0.05 flags none: 43 sit at the p
 floor 1/(n_cal + 1), and BH needs 57 there (count_bound.py gives the count instead).
 FIGURES: loss.png, qq.png.
 """
@@ -99,7 +99,7 @@ def conformal_p(cal, s):
     return (1 + len(cal) - np.searchsorted(np.sort(cal), s, side="left")) / (len(cal) + 1)
 
 
-desi = np.isin(lat["desi_tid"], np.load(OUT / "sample.npz")["target_id"])  # cuts of sample.py
+desi = np.isin(lat["desi_tid"], np.load(OUT / "sample.npz")["target_id"])  # cuts of quality_cuts.py
 cal_s = scores(lat["cal_c"], lat["cal_f"])
 desi_s = scores(lat["desi_c"][desi], lat["desi_f"][desi])
 order = np.random.default_rng(0).permutation(len(cal_s["S"]))

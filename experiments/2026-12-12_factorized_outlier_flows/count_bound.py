@@ -5,7 +5,7 @@ the conformal p-values of analysis.py (Song, Jin and Candes 2026, arXiv:2605.207
 INPUTS: results/2026-12-12_factorized_outlier_flows/pvalues.npz (analysis.py).
 SEED: 0 (envelope draws), 1 (coverage check).
 COMMAND: ``uv run python experiments/2026-12-12_factorized_outlier_flows/count_bound.py``.
-RESULT: 2026-12-13, sample.py with the AGN cut; null coverage 0.951 (0.899) at 1 - delta = 0.95 (0.9). At
+RESULT: 2026-12-13, quality_cuts.py with the AGN cut; null coverage 0.951 (0.899) at 1 - delta = 0.95 (0.9). At
 95%, at least 1,861 of 111,406 DESI are outliers (90%: 1,895): 630 among u <= 1e-3, 29 of the 43 at
 the floor. Storey fails: 63.0% of DESI have u > 0.5, so the bulk is more typical than the mocks.
 """

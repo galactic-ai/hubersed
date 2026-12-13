@@ -1,7 +1,7 @@
 """Data Lab TAP address and a retrying TAP query.
 
 The Gaia star and SGA-2020 galaxy screens that were here are retired; the sample cuts are in
-experiments/2026-12-12_factorized_outlier_flows/sample.py.
+scripts/quality_cuts.py.
 """
 
 import time

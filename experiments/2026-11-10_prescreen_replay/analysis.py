@@ -16,5 +16,5 @@ FIGURES: none (table only).
 # ruff: noqa: E402
 raise SystemExit(
     "Retired 2026-12-12: the Gaia DR3, SGA and PSF weak-gas screens are dropped; the sample "
-    "cuts are in experiments/2026-12-12_factorized_outlier_flows/sample.py."
+    "cuts are in scripts/quality_cuts.py."
 )

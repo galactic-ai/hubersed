@@ -18,5 +18,5 @@ FIGURES: results/2026-11-01_repeats92/ emfit_check.txt, emfit_rows.fits.
 # ruff: noqa: E402
 raise SystemExit(
     "Retired 2026-12-13: the BPT AGN screen (hubersed.detect.line_screen.bpt) is removed; the AGN "
-    "cut is in experiments/2026-12-12_factorized_outlier_flows/sample.py."
+    "cut is in scripts/quality_cuts.py."
 )
