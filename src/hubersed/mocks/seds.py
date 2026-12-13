@@ -103,9 +103,20 @@ def one_mock(index, seed, z=None):
     return model, _get_resolution_matrix().dot(preds[0])
 
 
-def _init_worker(seed, z=None):
-    """Set up this process and store the seed and the given redshifts in its ``_S``."""
+def _init_worker(seed, z=None, counter=None):
+    """Set up this process and store the seed and the given redshifts in its ``_S``.
+
+    Given a shared ``counter``, the worker also pins itself to a core of its own where the
+    platform allows it. XLA sizes its thread pools to the cores a process may use, so many
+    unpinned workers on a large node run out of threads.
+    """
     _setup_process()
+    if counter is not None and hasattr(os, "sched_setaffinity"):
+        with counter.get_lock():
+            k = counter.value
+            counter.value += 1
+        cores = sorted(os.sched_getaffinity(0))
+        os.sched_setaffinity(0, {cores[k % len(cores)]})
     _S["seed"], _S["z"] = seed, z
 
 
@@ -179,7 +190,7 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None):
         # spawn, not fork. A forked child can deadlock in JAX, which Cue uses.
         ctx = mp.get_context("spawn")
         with (
-            ProcessPoolExecutor(workers, ctx, _init_worker, (seed, z)) as ex,
+            ProcessPoolExecutor(workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0))) as ex,
             tqdm(total=n, desc="spectra") as bar,
         ):
             for fut in as_completed([ex.submit(worker_block, s, e) for s, e in blocks]):
