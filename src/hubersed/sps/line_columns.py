@@ -15,6 +15,9 @@ RATIO_MIN, RATIO_MAX = 1.2, 40.0
 RATIO_INIT = 2.4  # median Halpha second-component ratio
 VBROAD_MAX = 300.0  # km/s, bound on the broad offset
 WEAK = ("free", "auroral")  # narrow classes that get a free narrow column
+# The broad columns whose amplitudes are parameters: column name to its rest-frame EW parameter.
+BROAD_EW = {"H broad": "ew_broad_h", "[OII] broad": "ew_broad_oii", "[OIII] broad": "ew_broad_oiii",
+            "[NII] broad": "ew_broad_nii"}  # fmt: skip
 # Each ion: Cue line names, narrow class, broad width ("balmer", "forb" or None for no broad part).
 IONS = {
     "H": dict(lines=None, narrow="tied", broad="balmer"),

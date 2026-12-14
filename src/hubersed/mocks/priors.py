@@ -1,16 +1,20 @@
-"""Prior of the baseline mock spectra, as a prospector parameter dict built at each redshift.
+"""Priors of the baseline and UberSED mock spectra, as prospector parameter dicts built at each z.
 
 The baseline mocks are MILES stars with the Cue (Li+24) nebular model, the stochastic star
 formation history of Wan+24 and Kriek & Conroy dust. Dust emission stays at the template
-values. ``hubersed.mocks.seds`` draws every free parameter from its prior here.
+values. The UberSED mocks keep these fixed parameters and take the improved priors, with free
+[alpha/Fe] and broad lines. ``hubersed.mocks.seds`` draws every free parameter from its prior here.
 """
 
 import copy
+import json
 
 import numpy as np
 from prospect.models import priors, transforms
 from prospect.models.templates import TemplateLibrary
 
+from hubersed.sps.line_columns import BROAD_EW, add_line_params
+from hubersed.sps.line_ew_limits import ION_LIMITS
 from hubersed.sps.utils import luminosity_distance_mpc, make_stochastic_agebins, universe_age_gyr
 
 Z_RANGE = (0.01, 0.6)
@@ -66,6 +70,46 @@ def baseline_params(z):
         "gas_logno": priors.TopHat(mini=-1.0, maxi=np.log10(5.4)),
         "gas_logco": priors.TopHat(mini=-1.0, maxi=np.log10(5.4)),
     }
+    return set_free(t, free)
+
+
+def ubersed_params(z, sigma_floor):
+    """Return the parameters of an UberSED mock at redshift z, each free one with its prior.
+
+    The baseline parameters with the improved priors: free [alpha/Fe], tau_in fixed at the age of
+    the universe, log-uniform star formation history hyperparameters, the line widths of
+    ``add_line_params`` and log-uniform broad-line EWs from 0.01 A to the limit W of each ion.
+
+    Parameters
+    ----------
+    z : float
+        Redshift.
+    sigma_floor : float
+        Lower bound of the sigma_smooth prior in km/s, the stellar library's resolution
+        (``hubersed.sps.config.library_sigma_floor``).
+
+    Returns
+    -------
+    dict
+        Prospector parameter specification, as ``baseline_params``.
+    """
+    t = baseline_params(z)
+    t["tau_in"] = {**t["tau_in"], "isfree": False, "init": float(universe_age_gyr(z))}
+    limits = json.loads(ION_LIMITS.read_text())
+    free = {
+        "afe": priors.TopHat(mini=-0.2, maxi=0.6),
+        "sigma_reg": priors.LogUniform(mini=0.1, maxi=3.0),
+        "tau_eq": priors.LogUniform(mini=0.01, maxi=1.0),
+        "sigma_dyn": priors.LogUniform(mini=0.01, maxi=1.0),
+        "tau_dyn": priors.LogUniform(mini=0.001, maxi=0.02),
+        "sigma_smooth": priors.TopHat(mini=sigma_floor, maxi=400.0),  # km/s
+    }
+    free.update({p: priors.LogUniform(mini=0.01, maxi=limits[c]) for c, p in BROAD_EW.items()})
+    return add_line_params(set_free(t, free), "ratio")
+
+
+def set_free(t, free):
+    """Free each parameter of ``free`` in ``t`` with its prior, starting at the prior median."""
     for name, prior in free.items():
         median = float(prior.unit_transform(0.5))
         t[name] = {**t.get(name, {"N": 1}), "isfree": True, "prior": prior, "init": median}
