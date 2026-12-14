@@ -14,7 +14,35 @@ MIN_GOOD = 0.25
 
 
 def ew_batch(rest, flam, good, bands, err=None):
-    """Return the EWs (and errors if ``err`` is given) for one line of (n, npix) spectra."""
+    """Measure the rest-frame equivalent width of one line in a batch of spectra.
+
+    The continuum is the straight line through the median good flux of the blue and red
+    sidebands, placed at their centres. The EW is the main-band width times the mean of
+    (flux - continuum) / continuum over the good main-band pixels. It is positive for emission.
+
+    Parameters
+    ----------
+    rest : np.ndarray
+        Rest-frame wavelengths in Angstrom, shape (n, npix).
+    flam : np.ndarray
+        Flux density f_lambda in any units, shape (n, npix).
+    good : np.ndarray
+        True for the pixels to use, shape (n, npix).
+    bands : tuple
+        The main band, blue sideband and red sideband, each a (low, high) pair in Angstrom.
+    err : np.ndarray, optional
+        Flux errors in the units of ``flam``, shape (n, npix). If given, errors are returned.
+
+    Returns
+    -------
+    ew : np.ndarray
+        EW in Angstrom, shape (n,). NaN when a band has no pixels or fewer than ``MIN_GOOD`` of
+        its pixels are good.
+    sig : np.ndarray
+        Error of ``ew``, shape (n,), returned only if ``err`` is given. It adds the main-band
+        pixel noise and the noise of the two sideband medians, each 1.253 sigma / sqrt(n),
+        with the continuum at the line taken as the mean of the two.
+    """
     (m0, m1), (b0, b1), (r0, r1) = bands
     inb = [(rest >= lo) & (rest <= hi) for lo, hi in bands]
     ok = np.ones(rest.shape[0], bool)
