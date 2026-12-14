@@ -3,24 +3,28 @@
 
 All three splits are encoded, on mps or cuda when available. Run it as
 ``uv run python scripts/get_latent_space.py DATASET CHECKPOINT OUTFILE.h5 --snr_min 3``.
+With ``--mask_lines`` the lines the fits mask get flux 0 before encoding.
 """
 
 import argparse
+from importlib.resources import files
 from itertools import chain
 from pathlib import Path
 
 import h5py
+import numpy as np
 import torch
 from spender import load_model
 from spender.data import desi
 
 from hubersed.detect.quantities import median_snr
+from hubersed.sps.line_columns import MASK_LINES, line_mask
 
 SPLITS = ("train", "validation", "test")
 COLUMNS = ("spec", "w", "z", "target_id", "norm", "zerr")
 
 
-def encode_to_h5(model, loader, device, outfile, snr_min=0.0, meta=None):
+def encode_to_h5(model, loader, device, outfile, snr_min=0.0, meta=None, line_rest=None):
     """Encode every batch from a loader and append the results to an HDF5 file.
 
     Each kept spectrum is saved with its latents, ``zs``, ``A``, its TARGETID in
@@ -41,6 +45,9 @@ def encode_to_h5(model, loader, device, outfile, snr_min=0.0, meta=None):
         Keep only spectra whose median S/N is above this value. 0 keeps all.
     meta : dict, optional
         Written as file attributes.
+    line_rest : array_like, optional
+        Rest wavelengths in Angstrom of lines whose pixels get flux 0, within ``MASK_KMS`` at each
+        spectrum's z, after the S/N cut. ``specs`` holds the masked spectra.
 
     Returns
     -------
@@ -58,14 +65,19 @@ def encode_to_h5(model, loader, device, outfile, snr_min=0.0, meta=None):
             if not keep.any():
                 continue
 
-            lat = model.encode(spec[keep].float().to(device)).cpu().numpy().astype("float32")
+            spec = spec[keep]
+            if line_rest is not None:
+                masked = [line_mask(desi.DESI._wave_obs, zi, line_rest) for zi in z[keep].tolist()]
+                spec[torch.from_numpy(np.stack(masked))] = 0.0
+
+            lat = model.encode(spec.float().to(device)).cpu().numpy().astype("float32")
 
             columns = {
                 "latents": lat,
                 "zs": z[keep].numpy().astype("float32").reshape(-1),
                 "A": norm[keep].unsqueeze(1).numpy().astype("float32"),
                 "target_ids": target_id[keep].numpy().astype("int64"),
-                "specs": spec[keep].half().numpy(),
+                "specs": spec.half().numpy(),
                 "snr_med": med[keep].numpy().astype("float32"),
             }
 
@@ -97,6 +109,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--snr_min", type=float, default=0.0, help="keep median S/N above this; 0 keeps all"
     )
+    parser.add_argument("--mask_lines", action="store_true", help="flux 0 at the lines fits mask")
     args = parser.parse_args()
 
     if args.outfile.suffix != ".h5":
@@ -119,10 +132,23 @@ if __name__ == "__main__":
         "snr_min": args.snr_min,
         "dataset": Path(args.dataset).name,
         "checkpoint": Path(args.checkpoint).name,  # latents of different encoders differ
+        "mask_lines": args.mask_lines,
     }
+    line_rest = None
+    if args.mask_lines:
+        # Cue's line list, the one prospect reads for the fits
+        info = np.genfromtxt(
+            files("cuejax") / "data" / "cue_emlines_info.dat",
+            dtype=[("wave", "f8"), ("name", "<U20")],
+            delimiter=",",
+        )
+        names = np.char.strip(info["name"])
+        if not np.isin(MASK_LINES, names).all():
+            raise ValueError("a masked line is not in Cue's line list")
+        line_rest = info["wave"][np.isin(names, MASK_LINES)]
     loader = chain.from_iterable(
         inst.get_data_loader(args.dataset, which=s, columns=COLUMNS, batch_size=args.batch_size)
         for s in SPLITS
     )
-    n = encode_to_h5(model, loader, device, args.outfile, args.snr_min, meta)
+    n = encode_to_h5(model, loader, device, args.outfile, args.snr_min, meta, line_rest)
     print(f"\nSaved {n} spectra to {args.outfile}")
