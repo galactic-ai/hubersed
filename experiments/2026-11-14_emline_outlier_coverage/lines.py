@@ -11,7 +11,7 @@ import pandas as pd
 from spender.data.desi import DESI
 
 from hubersed.detect.lines import BANDS, ew_batch
-from hubersed.io.desi import load_by_index, tids_to_indices
+from hubersed.io.desi import load_by_targetid
 from hubersed.paths import PATHS
 
 OUT = PATHS["RESULTS"] / "2026-11-14_emline_outlier_coverage"
@@ -36,8 +36,8 @@ def main():
     wave = DESI._wave_obs.numpy().astype(float)
     tids, branch, nn = desi_targets()
     fl, iv, zz = [], [], []
-    for g in tids_to_indices(tids):
-        f, i, z, _ = load_by_index(int(g))
+    for t in tids:
+        f, i, z, _ = load_by_targetid(int(t))
         fl.append(np.asarray(f, float))
         iv.append(np.asarray(i, float))
         zz.append(float(z))
