@@ -60,3 +60,50 @@ def test_loaded_slot_is_used(tmp_path):
     load_ssp_cache(sp, path)
     _, loaded = sp.get_spectrum(tage=1.0)
     assert np.allclose(loaded, 2.0 * built, rtol=1e-12, atol=0)
+
+
+def _load_freed(conn, path):
+    """Load every slot, release the library and send the library flag and the spectrum."""
+    from fsps.fsps import driver
+
+    from hubersed.sps.ssp_cache import load_ssp_cache
+
+    sp = _population()
+    load_ssp_cache(sp, path, free_speclib=True)
+    conn.send((driver.has_speclib(), sp.get_spectrum(tage=1.0)[1]))
+
+
+@pytest.mark.slow
+def test_free_speclib_keeps_the_spectrum(tmp_path):
+    """A load that releases the library gives the built spectrum.
+
+    A release cannot be undone in a process, so it runs in a forked child.
+    """
+    import multiprocessing as mp
+
+    from hubersed.sps.ssp_cache import save_ssp_cache
+
+    sp = _population()
+    _, built = sp.get_spectrum(tage=1.0)
+    path = save_ssp_cache(sp, tmp_path / "cache.npz")
+    ctx = mp.get_context("fork")
+    reader, writer = ctx.Pipe(duplex=False)
+    child = ctx.Process(target=_load_freed, args=(writer, path))
+    child.start()
+    writer.close()
+    has_speclib, loaded = reader.recv()
+    child.join()
+    assert child.exitcode == 0
+    assert has_speclib == 0
+    assert np.array_equal(built, loaded)
+
+
+def test_free_speclib_needs_every_slot(tmp_path):
+    """A cache without every slot is refused before anything is loaded or released."""
+    from hubersed.sps.ssp_cache import load_ssp_cache, save_ssp_cache
+
+    sp = _population()
+    sp.get_spectrum(tage=1.0)
+    path = save_ssp_cache(sp, tmp_path / "cache.npz", zmet=[3], afeindx=[1])
+    with pytest.raises(ValueError, match="every SSP slot"):
+        load_ssp_cache(sp, path, free_speclib=True)

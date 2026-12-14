@@ -6,6 +6,8 @@ it, which takes ~950 s for the 65 C3K ER slots. This module copies the slots out
 2c5168f) and relies on the private ``_update_params``. A cache loads into a process with the same
 FSPS version, libraries, setup and array sizes, wherever FSPS and its data are installed, if the
 first saved slot built again with the current SSP inputs matches the saved one to a relative 1e-10.
+A process that loads every slot can then release the spectral library with the fork's
+``free_speclib`` (commit 11f99c7), and processes forked from it share the loaded slots.
 """
 
 from pathlib import Path
@@ -86,7 +88,7 @@ def save_ssp_cache(sp, path, zmet=None, afeindx=None):
     return path
 
 
-def load_ssp_cache(sp, path):
+def load_ssp_cache(sp, path, free_speclib=False):
     """Load saved SSP slots into this process for ``sp``.
 
     ``sp`` must have the SSP parameters the cache was built with. The first saved slot is built
@@ -100,6 +102,9 @@ def load_ssp_cache(sp, path):
         The population to load the slots for.
     path : str or pathlib.Path
         A file written by ``save_ssp_cache``.
+    free_speclib : bool, optional
+        Release the spectral library after the load. The file must then hold every slot, since no
+        slot can be built afterwards in this process or in any process forked from it.
 
     Returns
     -------
@@ -107,14 +112,22 @@ def load_ssp_cache(sp, path):
         The number of slots loaded.
     """
     _, driver = _fsps_internals()
+
     with np.load(path) as f:
         if str(f["identity"]) != build_identity(sp):
             raise ValueError(f"{path} was built with another FSPS build or setup")
+
+        slots = f["slots"]
+        if free_speclib and len({tuple(s) for s in slots}) != driver.get_nz() * driver.get_nafe():
+            raise ValueError(f"{path} does not hold every SSP slot, so the library must stay")
+
         sp._update_params()  # sends the SSP parameters and clears FSPS's own cache
-        slots, spec, mass, lbol = f["slots"], f["spec"], f["mass"], f["lbol"]
+        spec, mass, lbol = f["spec"], f["mass"], f["lbol"]
+
         nspec, ntfull = driver.get_nspec(), driver.get_ntfull()
         if spec.shape[1:] != (nspec, ntfull):
             raise ValueError(f"{path} has SSP arrays of another shape")
+
         # A real build of one slot sets the IMF state FSPS keeps outside the SSP arrays (the fork's
         # build_ssps does the same in its own process). It must match the saved slot: builds on
         # other machines differ by ~1e-14 in rounding, other SSP inputs by far more.
@@ -125,8 +138,14 @@ def load_ssp_cache(sp, path):
             np.allclose(b, s, rtol=1e-10, atol=0) for b, s in zip(built, saved, strict=True)
         ):
             raise ValueError(f"slot {z0, a0} built now differs from the one in {path}")
+
         for k, (z, a) in enumerate(slots[1:], start=1):
             driver.set_ssp_slot(int(z), int(a), spec[k], mass[k], lbol[k])
+
     # CSP-dirty only: the next spectrum recomputes the CSP and keeps the loaded SSPs
     sp.params.dirtiness = max(sp.params.dirtiness, 1)
+
+    if free_speclib:
+        sp.free_speclib()
+
     return len(slots)
