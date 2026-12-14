@@ -122,6 +122,50 @@ def extract_resolution(coadd_file, target_id):
     return {b: (waves[b], result[b]) for b in result}
 
 
+def merged_resolution(hdul, row, wave=DESI_WAV):
+    """Return one target's banded resolution matrix merged over the b, r and z arms.
+
+    Each arm's matrix is weighted by its inverse variance and the sum is divided by the summed
+    inverse variance, as ``desispec.coaddition.coadd_cameras`` merges the cameras. A column with
+    zero inverse variance in every arm stays zero.
+
+    Parameters
+    ----------
+    hdul : astropy.io.fits.HDUList
+        Open DESI coadd file with B, R and Z WAVELENGTH, IVAR and RESOLUTION extensions.
+    row : int
+        Row of the target in the file.
+    wave : np.ndarray
+        Merged wavelength grid in Angstrom. Each arm's grid must lie on it.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(ndiag, wave.size)``, desispec's banded storage, with ``ndiag`` the largest of
+        the arms.
+    """
+    res = {b: np.asarray(hdul[f"{b}_RESOLUTION"].data[row], float) for b in "BRZ"}
+    ndiag = max(r.shape[0] for r in res.values())
+    rdata, ivar = np.zeros((ndiag, wave.size)), np.zeros(wave.size)
+
+    for b, r in res.items():
+        arm_wave = np.asarray(hdul[f"{b}_WAVELENGTH"].data, float)
+        cols = np.argmin(np.abs(wave - arm_wave[0])) + np.arange(arm_wave.size)
+
+        if not np.allclose(arm_wave, wave[cols], rtol=0, atol=1e-4):
+            raise ValueError(f"the {b} arm grid is not on the merged grid")
+
+        arm_ivar = np.asarray(hdul[f"{b}_IVAR"].data[row], float)
+        k = (ndiag - r.shape[0]) // 2
+        rdata[k : k + r.shape[0], cols] += arm_ivar * r
+        ivar[cols] += arm_ivar
+
+    ok = ivar > 0
+    rdata[:, ok] /= ivar[ok]
+
+    return rdata
+
+
 def resolution_to_sigma_kms(wave, res_banded):
     """Turn a banded resolution matrix into a Gaussian sigma in km/s.
 
