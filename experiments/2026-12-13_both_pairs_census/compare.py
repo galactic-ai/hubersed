@@ -7,7 +7,11 @@ HYPOTHESIS: none registered.
 INPUTS: visual_tags.tsv here, figures.tsv and rules.tsv of this experiment.
 SEED: none.
 COMMAND: ``uv run python experiments/2026-12-13_both_pairs_census/compare.py``.
-RESULT: pending.
+RESULT: 2026-12-14. All 3,899: emission_line 2,468, new 594 (567 a line in a masked gap), bad_data
+216, bad_sky 162, quiescent 161, star 155, composite 98, agn 38. Tag differs from the rule class
+for 955 of the 3,284 placed new rows.
+Assumptions: one blind tagger per figure; taggers split camera-join spikes between bad_data and
+bad_sky.
 FIGURES: none (compare.txt).
 """
 
