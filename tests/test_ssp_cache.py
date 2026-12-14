@@ -39,7 +39,7 @@ def test_refuses_other_inputs(tmp_path):
     sp.get_spectrum(tage=1.0)
     path = save_ssp_cache(sp, tmp_path / "cache.npz", zmet=[3], afeindx=[1])
     sp.params["imf_type"] = 2
-    with pytest.raises(ValueError, match="other SSP parameters"):
+    with pytest.raises(ValueError, match="differs from"):
         load_ssp_cache(sp, path)
 
 
