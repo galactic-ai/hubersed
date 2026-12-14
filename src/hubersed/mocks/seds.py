@@ -6,8 +6,10 @@ resolution matrix. An UberSED mock takes the DR1 coadd R of a bank row drawn wit
 seeded ``[seed, index, 1]``, the broad line columns of ``SampledColumnModel`` and the C3K ER
 library; its flux is zero where the borrowed target had no data. The h5 holds the fluxes in maggies
 on the DESI grid, theta with its labels, the redshifts, the nebular line luminosities and, for
-UberSED, the bank rows. Given a file of saved SSP slots (``hubersed.sps.ssp_cache``), every process
-loads them instead of building them. The command line entry point is ``scripts/make_model_seds.py``.
+UberSED, the bank rows. ``write_mock_seds`` sets up FSPS once and, given a file of saved SSP slots
+(``hubersed.sps.ssp_cache``), loads every slot and releases the spectral library. The workers are
+forked from it after that and share this state, so none of them runs the FSPS setup. The command
+line entry point is ``scripts/make_model_seds.py``.
 """
 
 import hashlib
@@ -16,12 +18,12 @@ import multiprocessing as mp
 import os
 import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from contextlib import nullcontext
 from functools import cache
 from pathlib import Path
 
 import h5py
 import numpy as np
+from jax._src.xla_bridge import backends_are_initialized
 from prospect.models.sedmodel import HyperSpecModel
 from prospect.models.templates import adjust_stochastic_params
 from prospect.observation import ResolutionMatrixSpectrum, Spectrum
@@ -45,8 +47,9 @@ _S = {}
 def _setup_process():
     """Hide RuntimeWarnings from zero inverse variance and run numerics on one thread.
 
-    Called by ``write_mock_seds`` before the worker pool starts, so the spawned workers inherit the
-    thread settings, and by each worker. Importing this module changes nothing process wide.
+    Called by ``write_mock_seds`` before it forks the workers, which inherit these settings.
+    Importing this module changes nothing process wide. numpy reads the thread variables when it
+    loads its BLAS library, so they must also be exported before Python starts.
     """
     warnings.filterwarnings("ignore", category=RuntimeWarning)
     # One thread per process for numpy and for JAX in Cue, to avoid oversubscription across workers.
@@ -91,6 +94,20 @@ def _get_sps():
     return NebStepBasis()
 
 
+def _ssp_population():
+    """Set up FSPS with the SSP inputs ``NebStepBasis`` uses, without Cue and so without JAX.
+
+    A worker forked after this builds its source on the inherited FSPS state and SSP slots.
+    """
+    import fsps
+
+    sp = fsps.StellarPopulation(zcontinuous=1)
+    for k in ("add_igm_absorption", "add_dust_emission", "add_neb_emission", "nebemlineinspec"):
+        sp.params[k] = False  # as NebStepBasis sets them
+    sp.params["sfh"] = 0
+    return sp
+
+
 @cache
 def _get_resolution_matrix():
     """Build the median DESI resolution matrix once per process."""
@@ -98,12 +115,24 @@ def _get_resolution_matrix():
 
 
 @cache
-def _get_bank(bank_file):
-    """Load the R bank and set up the UberSED model once per process.
+def _load_bank(bank_file):
+    """Read the R bank once per process. Workers forked after it share the arrays.
 
-    Returns the sigma_smooth floor, the bank R, its empty columns, the pixels whose R row sums to at
-    least 0.5 (the limit of the fork's ``check_rows``) and the broad line columns. Raises if the
-    library is not (mist, c3k_er).
+    Returns the bank R, its empty columns and the pixels whose R row sums to at least 0.5 (the limit
+    of the fork's ``check_rows``).
+    """
+    with np.load(bank_file) as bank:
+        res, empty = bank["res"], bank["empty"]
+    full_rows = np.array([banded_to_csr(r.astype(float)).sum(axis=1).A1 >= 0.5 for r in res])
+    return res, empty, full_rows
+
+
+@cache
+def _get_bank(bank_file):
+    """Set up the UberSED model once per process.
+
+    Returns the sigma_smooth floor, the three arrays of ``_load_bank`` and the broad line columns.
+    Raises if the library is not (mist, c3k_er).
     """
     sps = _get_sps()
     libraries = tuple(np.char.decode(np.asarray(sps.ssp.libraries[:2], "S")).tolist())
@@ -111,15 +140,10 @@ def _get_bank(bank_file):
         raise RuntimeError(f"UberSED mocks need the (mist, c3k_er) libraries, not {libraries}")
 
     floor = library_sigma_floor(sps, *REST_WINDOW)
-    bank = np.load(bank_file)
-    res = bank["res"]
-
-    full_rows = np.array([banded_to_csr(r.astype(float)).sum(axis=1).A1 >= 0.5 for r in res])
     names = HyperSpecModel(ubersed_params(Z_RANGE[0], floor)).emline_info["name"]
     limits = json.loads(ION_LIMITS.read_text())
     columns = [c for c in build_columns(names, limits) if c.name in BROAD_EW]
-
-    return floor, res, bank["empty"], full_rows, columns
+    return (floor, *_load_bank(bank_file), columns)
 
 
 def make_obs():
@@ -164,28 +188,29 @@ def one_mock(index, seed, z=None, bank_file=None):
     return model, np.where(empty[row], 0.0, preds[0]), row
 
 
-def _init_worker(seed, z=None, counter=None, bank_file=None, ssp_cache=None, setup_slots=None):
-    """Set up this process and store the seed, the given redshifts and the bank file in its ``_S``.
+def _init_worker(seed, z=None, counter=None, bank_file=None):
+    """Set up a forked worker and store the seed, the given redshifts and the bank file in its ``_S``.
 
-    Given a shared ``counter``, the worker also pins itself to a core of its own where the
-    platform allows it. XLA sizes its thread pools to the cores a process may use, so many
-    unpinned workers on a large node run out of threads. The worker then builds its source and,
-    given ``ssp_cache``, loads the saved SSP slots into it. Given a shared ``setup_slots``
-    semaphore, it does so only while it holds a slot, which caps how many processes are at the
-    memory peak of this setup at once.
+    Given a shared ``counter``, the worker first pins itself to a core of its own where the platform
+    allows it. XLA sizes its thread pools to the cores a process may use, so many unpinned workers on
+    a large node run out of threads. The worker then builds its source, which starts JAX and reuses
+    the FSPS setup and SSP slots of the parent.
     """
-    _setup_process()
     if counter is not None and hasattr(os, "sched_setaffinity"):
         with counter.get_lock():
             k = counter.value
             counter.value += 1
         cores = sorted(os.sched_getaffinity(0))
         os.sched_setaffinity(0, {cores[k % len(cores)]})
-    with nullcontext() if setup_slots is None else setup_slots:
-        sps = _get_sps()
-        if ssp_cache is not None:
-            load_ssp_cache(sps.ssp, ssp_cache)
+    _get_sps()
     _S["seed"], _S["z"], _S["bank_file"] = seed, z, bank_file
+
+
+def mock_info():
+    """Return the theta labels and the nebular line wavelengths of the mocks, from mock 0."""
+    z = _S["z"]
+    model, _, _ = one_mock(0, _S["seed"], None if z is None else z[0], _S["bank_file"])
+    return model.theta_labels(), np.asarray(model._eline_wave, float)
 
 
 def worker_block(start, stop):
@@ -220,7 +245,7 @@ def worker_block(start, stop):
 
 
 def write_mock_seds(
-    out_file, n, seed, workers=8, chunk_size=500, z=None, bank_file=None, ssp_cache=None, setups=4
+    out_file, n, seed, workers=8, chunk_size=500, z=None, bank_file=None, ssp_cache=None
 ):
     """Compute every mock in worker processes and write the h5 file.
 
@@ -242,11 +267,9 @@ def write_mock_seds(
         npz of DR1 coadd resolution matrices from ``scripts/make_resolution_bank.py``. Given, the
         mocks are UberSED mocks; otherwise baseline mocks.
     ssp_cache : str or pathlib.Path, optional
-        File of saved SSP slots from ``hubersed.sps.ssp_cache.save_ssp_cache`` for this FSPS build.
-        Given, every process loads it; otherwise each builds its slots on first use.
-    setups : int, optional
-        Most workers that build their source at the same time. The build needs more memory than
-        a worker holds afterwards.
+        File of every saved SSP slot from ``hubersed.sps.ssp_cache.save_ssp_cache`` for this FSPS
+        build. Given, it is loaded once and the spectral library is released before the workers are
+        forked; otherwise each worker builds its slots on first use.
 
     Returns
     -------
@@ -256,40 +279,43 @@ def write_mock_seds(
     if z is not None and len(z) != n:
         raise ValueError(f"z has {len(z)} values for {n} mocks")
     _setup_process()
-    _init_worker(seed, z, bank_file=bank_file, ssp_cache=ssp_cache)
-    model, _, _ = one_mock(0, seed, None if z is None else z[0], bank_file)  # labels, line waves
-    labels = model.theta_labels()
-    n_wave, n_lines = DESI_WAV.size, len(model._eline_wave)
+    sp = _ssp_population()
+    if ssp_cache is not None:
+        load_ssp_cache(sp, ssp_cache, free_speclib=True)
+    if bank_file is not None:
+        _load_bank(bank_file)
+    # A forked child can deadlock once JAX runs a backend, so Cue may start JAX only in the workers.
+    # backends_are_initialized is private, but the public calls start a backend themselves.
+    if backends_are_initialized():
+        raise RuntimeError("a JAX backend started before the workers were forked")
 
-    with h5py.File(out_file, "w") as hf:
-        hf.attrs.update(seed=seed, sample_size=n, sfh_mean="zero", theta_labels=labels)
-        hf.attrs["z_given"] = z is not None
-        if ssp_cache is not None:
-            hf.attrs["ssp_cache"] = str(ssp_cache)
-        hf.create_dataset("wavelength", data=DESI_WAV, compression="gzip")
-        hf.create_dataset("line_wave", data=np.asarray(model._eline_wave, float))
-        flux = hf.create_dataset("fluxes", (n, n_wave), np.float32, compression="gzip")
-        theta = hf.create_dataset("priors/theta", (n, len(labels)), np.float64)
-        zs = hf.create_dataset("priors/redshifts", (n,), np.float64)
-        lum = hf.create_dataset("priors/line_lum", (n, n_lines), np.float32, compression="gzip")
-        if bank_file is not None:
-            hf.attrs.update(prior="ubersed", bank_file=str(bank_file))
-            hf.attrs["bank_md5"] = hashlib.md5(Path(bank_file).read_bytes()).hexdigest()
-            rows = hf.create_dataset("priors/bank_row", (n,), np.int32)
-
-        blocks = [(s, min(s + chunk_size, n)) for s in range(0, n, chunk_size)]
-        # spawn, not fork. A forked child can deadlock in JAX, which Cue uses.
-        ctx = mp.get_context("spawn")
-        with (
-            ProcessPoolExecutor(
-                workers,
-                ctx,
-                _init_worker,
-                (seed, z, ctx.Value("i", 0), bank_file, ssp_cache, ctx.Semaphore(setups)),
-            ) as ex,
-            tqdm(total=n, desc="spectra") as bar,
-        ):
-            for fut in as_completed([ex.submit(worker_block, s, e) for s, e in blocks]):
+    blocks = [(s, min(s + chunk_size, n)) for s in range(0, n, chunk_size)]
+    ctx = mp.get_context("fork")
+    with ProcessPoolExecutor(
+        workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0), bank_file)
+    ) as ex:
+        # The first submit forks every worker, before the executor, tqdm or h5py add a thread.
+        info = ex.submit(mock_info)
+        futures = [ex.submit(worker_block, s, e) for s, e in blocks]
+        labels, line_wave = info.result()
+        with h5py.File(out_file, "w") as hf, tqdm(total=n, desc="spectra") as bar:
+            hf.attrs.update(seed=seed, sample_size=n, sfh_mean="zero", theta_labels=labels)
+            hf.attrs["z_given"] = z is not None
+            if ssp_cache is not None:
+                hf.attrs["ssp_cache"] = str(ssp_cache)
+            hf.create_dataset("wavelength", data=DESI_WAV, compression="gzip")
+            hf.create_dataset("line_wave", data=line_wave)
+            flux = hf.create_dataset("fluxes", (n, DESI_WAV.size), np.float32, compression="gzip")
+            theta = hf.create_dataset("priors/theta", (n, len(labels)), np.float64)
+            zs = hf.create_dataset("priors/redshifts", (n,), np.float64)
+            lum = hf.create_dataset(
+                "priors/line_lum", (n, line_wave.size), np.float32, compression="gzip"
+            )
+            if bank_file is not None:
+                hf.attrs.update(prior="ubersed", bank_file=str(bank_file))
+                hf.attrs["bank_md5"] = hashlib.md5(Path(bank_file).read_bytes()).hexdigest()
+                rows = hf.create_dataset("priors/bank_row", (n,), np.int32)
+            for fut in as_completed(futures):
                 start, stop, *out, bank_row = fut.result()
                 flux[start:stop], theta[start:stop], zs[start:stop], lum[start:stop] = out
                 if bank_file is not None:

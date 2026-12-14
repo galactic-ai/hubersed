@@ -3,7 +3,8 @@
 Run as ``uv run python scripts/make_model_seds.py -n 500000 -o MOCKS.h5`` for baseline mocks; add
 ``--prior ubersed --bank BANK.npz`` for UberSED mocks, with SPS_HOME and python-fsps of the C3K ER
 build. The work is done by ``hubersed.mocks.seds.write_mock_seds``; the priors are
-``hubersed.mocks.priors.baseline_params`` and ``ubersed_params``.
+``hubersed.mocks.priors.baseline_params`` and ``ubersed_params``. The workers are forked, so
+export OMP_NUM_THREADS=1 and OPENBLAS_NUM_THREADS=1 before the run.
 Before 2026-12-11 the parameters were drawn first into an npz by get_stochastic_priors.py
 (git history).
 """
@@ -30,7 +31,6 @@ if __name__ == "__main__":
     p.add_argument("--prior", choices=("baseline", "ubersed"), default="baseline")
     p.add_argument("--bank", type=Path, help="resolution matrix bank, needed by --prior ubersed")
     p.add_argument("--ssp-cache", type=Path, help="saved SSP slots of this FSPS build to load")
-    p.add_argument("--setups", type=int, default=4, help="workers that set up at the same time")
     args = p.parse_args()
     if (args.prior == "ubersed") != (args.bank is not None):
         raise SystemExit("--bank goes with --prior ubersed, and only with it")
@@ -46,5 +46,4 @@ if __name__ == "__main__":
         z,
         bank_file=args.bank,
         ssp_cache=args.ssp_cache,
-        setups=args.setups,
     )
