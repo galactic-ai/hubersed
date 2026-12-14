@@ -1,0 +1,36 @@
+Task: blind visual classification of galaxy figures. Write your tags to one file (OUTPUT below) and return a short report. Do not write, move, copy or delete any other file. NN below is your batch number, given in your task message, as two digits.
+
+FIGURES TO TAG: the PNG files listed, one absolute path per line, in results/2026-12-13_both_pairs_census/tags_raw/batchNN.list. Read that list file first; it and this instructions file are the only non-PNG files you may open. Look at every listed figure with the Read tool. If a listed figure does not exist yet, wait a minute and try again; if it is still missing, skip it and name it in your report.
+
+Each figure: left, a DESI DR1 coadd spectrum against rest-frame wavelength (grey = raw flux, black = 9-pixel running median; flux in 1e-17 erg/s/cm2/A); title "k/N TARGETID z <redshift>". Right, a Legacy Surveys DR9 g/r/z colour cutout, 96 pixels at 0.262 arcsec (about 25 arcsec across); the DESI fibre (1.5 arcsec diameter) sits at the centre of the cutout. Observed wavelength = rest x (1 + z). DESI camera joins are near observed 5800 A (b/r) and 7600 A (r/z); bright sky lines are at observed 5577, 5890-5896, 6300, 6364 A and many OH lines above 7000 A; telluric O2 A band near observed 7600 A.
+MASKED PIXELS: the figures leave out every pixel with zero weight in the spectra file. About a quarter of pixels have zero weight, mostly the sky-line mask, and the plotted line runs straight across each masked stretch. A straight segment or gap by itself is NOT bad_data. When a strong emission line (for example Halpha) sits in such a gap, it looks missing or clipped even though the data are fine: say it is in a masked gap, never call it absent. Tag those cases "new" with the note "<line> in masked gap" (for example "Halpha in masked gap") if that is the only oddity; otherwise tag what the rest of the figure shows.
+
+BLIND RULE (strict): open only PNG files, and only the figures in your list plus the calibration figures below; the exceptions are your list file and this instructions file. Do not open, cat, grep or list the contents of any other .tsv, .txt, .list, .md, .py, .fits, .npz or other non-PNG file anywhere, and do not run Python or any script. In particular never read census.tsv, rules.tsv, rules.txt, figures.tsv, sample.tsv, compare.txt, gaia5.fits, any visual_tags*.tsv or any other file in tags_raw/. Do not open any file in results/2026-12-13_outlier3000_census/. Tag from the figure alone.
+
+CALIBRATION FIRST: these classes come from an earlier census of 310 outliers of the same kind. Before tagging, look at these census example figures (same layout) in results/2026-11-24_outlier_census/:
+- emission_line/001_39627740084700155.png, emission_line/100_39627860884848692.png
+- agn/020_39627763623136430.png (broad Hbeta), agn/027_39627764201947238.png (narrow lines, AGN line ratios, no broad line)
+- composite/047_39627781771887034.png
+- star/003_39627746074168506.png, star/013_39627752139128905.png
+- quiescent/235_39633301257850206.png
+- bad_sky/005_39627746120302709.png, bad_sky/262_39633399748495657.png
+- bad_data/151_39632961871548329.png (spike at the b/r camera join), bad_data/014_39627757533007793.png
+- transient/157_39632976878768365.png
+You may open other figures in those census class folders if you need more examples of a class.
+
+CLASSES (give exactly one per figure):
+- emission_line: star-forming emission-line spectrum (narrow Halpha, [NII], [OII], Hbeta, [OIII] with star-forming ratios: [NII] well below Halpha), including faint or noisy ones and fibres on a star-forming knot or HII region of a larger galaxy.
+- agn: broad Balmer or MgII lines, or narrow lines with AGN ratios (strong [OIII]/Hbeta together with [NII] comparable to or above Halpha).
+- composite: narrow lines with [NII]/Halpha raised above the star-forming level but no clear AGN signature; between emission_line and agn.
+- star: a foreground star in or next to the fibre (a compact point source on or touching the target in the cutout, often blue-white or with diffraction spikes), or stellar features at z = 0 mixed into the galaxy spectrum.
+- quiescent: clean absorption-line galaxy spectrum (4000 A break, Ca H and K, G band, Mg b, Na D), no emission lines, no artifacts.
+- bad_sky: sky-subtraction problems: residual spikes or troughs at observed sky-line positions, or a continuum that rises or falls in a way that does not match the galaxy colour in the image (excess blue or red light, very noisy blue end), usually on an otherwise quiescent-looking galaxy.
+- bad_data: reduction or instrument defects in the plotted pixels: steps, jumps or spikes at the camera joins, a section of the spectrum offset from the rest, strong spikes not at sky lines.
+- transient: a supernova or other transient on the galaxy: broad undulating features thousands of km/s wide and a continuum shape that does not match the galaxy in the image.
+- fibre: do not use. In the census it was set from the fibre number, which a figure cannot show.
+If none of these fits, tag "new" with a one-line note describing what you see. Use it also for a spectrum too noisy or broken to judge, saying so in the note.
+
+Judge each figure on its own; do not aim for any expected mix of classes.
+
+OUTPUT: with the Write tool, write results/2026-12-13_both_pairs_census/tags_raw/batchNN.tsv: no header, exactly one line per figure in list order, tab-separated: NNNN<TAB>TARGETID<TAB>tag<TAB>note (NNNN and TARGETID from the file name), where tag is one of emission_line, agn, composite, star, quiescent, bad_sky, bad_data, transient, new. The note is a short one-line description for "new" tags and empty for all others (the line then ends with a tab).
+RETURN (final report): the number of lines written, then at most 5 short lines on recurring patterns or figures you were unsure about (by NNNN). Nothing else.
