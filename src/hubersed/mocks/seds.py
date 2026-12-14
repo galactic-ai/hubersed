@@ -1,11 +1,16 @@
-"""Make baseline mock DESI spectra and write them to one h5 file.
+"""Make baseline or UberSED mock DESI spectra and write them to one h5 file.
 
-Each mock draws its parameters from ``hubersed.mocks.priors.baseline_params`` with its own
-generator, seeded with ``[seed, index]``. The h5 holds the fluxes in maggies on the DESI grid,
-theta with its labels, the redshifts and the nebular line luminosities. The command line entry
-point is ``scripts/make_model_seds.py``.
+Each mock draws its parameters from ``hubersed.mocks.priors.baseline_params`` or ``ubersed_params``
+with its own generator, seeded with ``[seed, index]``. A baseline mock takes the median DESI
+resolution matrix. An UberSED mock takes the DR1 coadd R of a bank row drawn with the generator
+seeded ``[seed, index, 1]``, the broad line columns of ``SampledColumnModel`` and the C3K ER
+library; its flux is zero where the borrowed target had no data. The h5 holds the fluxes in maggies
+on the DESI grid, theta with its labels, the redshifts, the nebular line luminosities and, for
+UberSED, the bank rows. The command line entry point is ``scripts/make_model_seds.py``.
 """
 
+import hashlib
+import json
 import multiprocessing as mp
 import os
 import warnings
@@ -17,11 +22,18 @@ import h5py
 import numpy as np
 from prospect.models.sedmodel import HyperSpecModel
 from prospect.models.templates import adjust_stochastic_params
-from prospect.observation import Spectrum
+from prospect.observation import ResolutionMatrixSpectrum, Spectrum
+from prospect.observation.resolution import banded_to_csr
 from tqdm.auto import tqdm
 
-from hubersed.mocks.priors import Z_RANGE, baseline_params
+from hubersed.mocks.priors import Z_RANGE, baseline_params, ubersed_params
+from hubersed.sps.config import SampledColumnModel, library_sigma_floor
+from hubersed.sps.line_columns import BROAD_EW, build_columns
+from hubersed.sps.line_ew_limits import ION_LIMITS
 from hubersed.sps.lsf import DESI_WAV, build_desi_resolution_matrix
+
+# Rest-frame range of the UberSED fitted pixels, inside the 12.7 km/s window of C3K ER.
+REST_WINDOW = (3320.0, 9000.0)  # Angstrom
 
 # per-worker state, populated by _init_worker(). Never touched at module level.
 _S = {}
@@ -45,17 +57,19 @@ def _setup_process():
     os.environ.setdefault("XLA_FLAGS", "--xla_force_host_platform_device_count=1")
 
 
-def draw_params(index, seed, z=None):
+def draw_params(index, seed, z=None, sigma_floor=None):
     """Return the parameters of mock ``index`` with every free value drawn from its prior.
 
     The generator is seeded with ``[seed, index]``, so each mock gets the same draw whatever the
     number of workers or the order they finish in. It draws z first, then each free parameter in
     name order, then logsfr_ratios from the normal prior the hyperparameters set. A given z
-    replaces the drawn one; the draw is still made, so the random stream is the same.
+    replaces the drawn one; the draw is still made, so the random stream is the same. The prior is
+    ``baseline_params``, or ``ubersed_params`` with ``sigma_floor`` when that is given.
     """
     rng = np.random.default_rng([seed, index])
     z_drawn = rng.uniform(*Z_RANGE)
-    params = baseline_params(z_drawn if z is None else z)
+    z = z_drawn if z is None else z
+    params = baseline_params(z) if sigma_floor is None else ubersed_params(z, sigma_floor)
     for name in sorted(params):
         p = params[name]
         if p.get("isfree") and name != "logsfr_ratios":
@@ -80,6 +94,31 @@ def _get_resolution_matrix():
     return build_desi_resolution_matrix(DESI_WAV)
 
 
+@cache
+def _get_bank(bank_file):
+    """Load the R bank and set up the UberSED model once per process.
+
+    Returns the sigma_smooth floor, the bank R, its empty columns, the pixels whose R row sums to at
+    least 0.5 (the limit of the fork's ``check_rows``) and the broad line columns. Raises if the
+    library is not (mist, c3k_er).
+    """
+    sps = _get_sps()
+    libraries = tuple(np.char.decode(np.asarray(sps.ssp.libraries[:2], "S")).tolist())
+    if libraries != ("mist", "c3k_er"):
+        raise RuntimeError(f"UberSED mocks need the (mist, c3k_er) libraries, not {libraries}")
+
+    floor = library_sigma_floor(sps, *REST_WINDOW)
+    bank = np.load(bank_file)
+    res = bank["res"]
+
+    full_rows = np.array([banded_to_csr(r.astype(float)).sum(axis=1).A1 >= 0.5 for r in res])
+    names = HyperSpecModel(ubersed_params(Z_RANGE[0], floor)).emline_info["name"]
+    limits = json.loads(ION_LIMITS.read_text())
+    columns = [c for c in build_columns(names, limits) if c.name in BROAD_EW]
+
+    return floor, res, bank["empty"], full_rows, columns
+
+
 def make_obs():
     """Return a placeholder prospector Spectrum on the DESI grid with unit flux and errors."""
     n_wave = DESI_WAV.size
@@ -93,18 +132,37 @@ def make_obs():
     return obs
 
 
-def one_mock(index, seed, z=None):
-    """Return the model of mock ``index`` after its prediction, and its flux on the DESI grid."""
-    model = HyperSpecModel(configuration=draw_params(index, seed, z))
-    # sigma_smooth applied by Prospector; lines injected because obs carries flux
-    preds, _ = model.predict(model.theta, [make_obs()], sps=_get_sps())
-    # The DESI LSF is applied here because MILES is coarser than DESI, which
-    # prospect's own obs.resolution path refuses.
-    return model, _get_resolution_matrix().dot(preds[0])
+def one_mock(index, seed, z=None, bank_file=None):
+    """Return the model of mock ``index`` after its prediction, its DESI-grid flux and bank row.
+
+    A baseline mock takes no bank and gets row -1.
+    """
+    if bank_file is None:
+        model = HyperSpecModel(configuration=draw_params(index, seed, z))
+        # sigma_smooth applied by Prospector; lines injected because obs carries flux
+        preds, _ = model.predict(model.theta, [make_obs()], sps=_get_sps())
+        # The DESI LSF is applied here because MILES is coarser than DESI, which
+        # prospect's own obs.resolution path refuses.
+        return model, _get_resolution_matrix().dot(preds[0]), -1
+
+    floor, res, empty, full_rows, columns = _get_bank(bank_file)
+    model = SampledColumnModel(draw_params(index, seed, z, floor), line_columns=columns)
+    row = int(np.random.default_rng([seed, index, 1]).integers(len(res)))
+    rest = DESI_WAV / (1 + float(model.params["zred"][0]))
+    obs = ResolutionMatrixSpectrum(
+        wavelength=np.asarray(DESI_WAV, dtype=np.float64),
+        resolution_matrix=np.asarray(res[row], dtype=np.float64),
+        flux=np.zeros(DESI_WAV.size),
+        uncertainty=np.ones(DESI_WAV.size),
+        mask=full_rows[row] & (rest >= REST_WINDOW[0]) & (rest <= REST_WINDOW[1]),
+    )
+    obs.rectify()
+    preds, _ = model.predict(model.theta, [obs], sps=_get_sps())
+    return model, np.where(empty[row], 0.0, preds[0]), row
 
 
-def _init_worker(seed, z=None, counter=None):
-    """Set up this process and store the seed and the given redshifts in its ``_S``.
+def _init_worker(seed, z=None, counter=None, bank_file=None):
+    """Set up this process and store the seed, the given redshifts and the bank file in its ``_S``.
 
     Given a shared ``counter``, the worker also pins itself to a core of its own where the
     platform allows it. XLA sizes its thread pools to the cores a process may use, so many
@@ -117,7 +175,7 @@ def _init_worker(seed, z=None, counter=None):
             counter.value += 1
         cores = sorted(os.sched_getaffinity(0))
         os.sched_setaffinity(0, {cores[k % len(cores)]})
-    _S["seed"], _S["z"] = seed, z
+    _S["seed"], _S["z"], _S["bank_file"] = seed, z, bank_file
 
 
 def worker_block(start, stop):
@@ -135,17 +193,23 @@ def worker_block(start, stop):
         Redshifts.
     line_lum : np.ndarray
         Dust attenuated nebular line luminosities in erg/s, float32.
+    bank_row : np.ndarray
+        Bank row of each mock, -1 for baseline mocks.
     """
     z = _S["z"]
-    rows = [one_mock(i, _S["seed"], None if z is None else z[i]) for i in range(start, stop)]
-    flux = np.array([spec for _, spec in rows], dtype=np.float32)
-    theta = np.array([model.theta for model, _ in rows])
-    z = np.array([float(model.params["zred"][0]) for model, _ in rows])
-    line_lum = np.array([model._eline_lum for model, _ in rows], dtype=np.float32)
-    return start, stop, flux, theta, z, line_lum
+    mocks = [
+        one_mock(i, _S["seed"], None if z is None else z[i], _S["bank_file"])
+        for i in range(start, stop)
+    ]
+    flux = np.array([spec for _, spec, _ in mocks], dtype=np.float32)
+    theta = np.array([model.theta for model, _, _ in mocks])
+    z = np.array([float(model.params["zred"][0]) for model, _, _ in mocks])
+    line_lum = np.array([model._eline_lum for model, _, _ in mocks], dtype=np.float32)
+    bank_row = np.array([row for _, _, row in mocks], dtype=np.int32)
+    return start, stop, flux, theta, z, line_lum, bank_row
 
 
-def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None):
+def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None, bank_file=None):
     """Compute every mock in worker processes and write the h5 file.
 
     Parameters
@@ -162,6 +226,9 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None):
         Mocks per task.
     z : numpy.ndarray, optional
         Redshift of each mock, length n. By default each mock draws z uniformly in Z_RANGE.
+    bank_file : str or pathlib.Path, optional
+        npz of DR1 coadd resolution matrices from ``scripts/make_resolution_bank.py``. Given, the
+        mocks are UberSED mocks; otherwise baseline mocks.
 
     Returns
     -------
@@ -171,8 +238,8 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None):
     if z is not None and len(z) != n:
         raise ValueError(f"z has {len(z)} values for {n} mocks")
     _setup_process()
-    _init_worker(seed, z)
-    model, _ = one_mock(0, seed, None if z is None else z[0])  # labels and line wavelengths
+    _init_worker(seed, z, bank_file=bank_file)
+    model, _, _ = one_mock(0, seed, None if z is None else z[0], bank_file)  # labels, line waves
     labels = model.theta_labels()
     n_wave, n_lines = DESI_WAV.size, len(model._eline_wave)
 
@@ -185,18 +252,26 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None):
         theta = hf.create_dataset("priors/theta", (n, len(labels)), np.float64)
         zs = hf.create_dataset("priors/redshifts", (n,), np.float64)
         lum = hf.create_dataset("priors/line_lum", (n, n_lines), np.float32, compression="gzip")
+        if bank_file is not None:
+            hf.attrs.update(prior="ubersed", bank_file=str(bank_file))
+            hf.attrs["bank_md5"] = hashlib.md5(Path(bank_file).read_bytes()).hexdigest()
+            rows = hf.create_dataset("priors/bank_row", (n,), np.int32)
 
         blocks = [(s, min(s + chunk_size, n)) for s in range(0, n, chunk_size)]
         # spawn, not fork. A forked child can deadlock in JAX, which Cue uses.
         ctx = mp.get_context("spawn")
         with (
-            ProcessPoolExecutor(workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0))) as ex,
+            ProcessPoolExecutor(
+                workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0), bank_file)
+            ) as ex,
             tqdm(total=n, desc="spectra") as bar,
         ):
             for fut in as_completed([ex.submit(worker_block, s, e) for s, e in blocks]):
-                start, stop, *out = fut.result()
+                start, stop, *out, bank_row = fut.result()
                 flux[start:stop], theta[start:stop], zs[start:stop], lum[start:stop] = out
+                if bank_file is not None:
+                    rows[start:stop] = bank_row
                 bar.update(stop - start)
 
-    print(f"Saved {n} baseline mocks to {out_file}")
+    print(f"Saved {n} {'UberSED' if bank_file else 'baseline'} mocks to {out_file}")
     return Path(out_file)

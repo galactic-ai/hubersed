@@ -1,7 +1,9 @@
-"""Make baseline mock DESI spectra, drawing each mock's parameters from the baseline prior.
+"""Make baseline or UberSED mock DESI spectra, drawing each mock's parameters from its prior.
 
-Run as ``uv run python scripts/make_model_seds.py -n 500000 -o MOCKS.h5``. The work is done by
-``hubersed.mocks.seds.write_mock_seds``; the prior is ``hubersed.mocks.priors.baseline_params``.
+Run as ``uv run python scripts/make_model_seds.py -n 500000 -o MOCKS.h5`` for baseline mocks; add
+``--prior ubersed --bank BANK.npz`` for UberSED mocks, with SPS_HOME and python-fsps of the C3K ER
+build. The work is done by ``hubersed.mocks.seds.write_mock_seds``; the priors are
+``hubersed.mocks.priors.baseline_params`` and ``ubersed_params``.
 Before 2026-12-11 the parameters were drawn first into an npz by get_stochastic_priors.py
 (git history).
 """
@@ -15,7 +17,7 @@ from hubersed.mocks.seds import write_mock_seds
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(
-        description="Make baseline mock DESI spectra.",
+        description="Make baseline or UberSED mock DESI spectra.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("-n", "--sample-size", type=int, required=True, help="number of mocks")
@@ -25,8 +27,14 @@ if __name__ == "__main__":
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--chunk-size", type=int, default=500)
     p.add_argument("--z", type=Path, help="npy file of one redshift per mock (default: uniform)")
+    p.add_argument("--prior", choices=("baseline", "ubersed"), default="baseline")
+    p.add_argument("--bank", type=Path, help="resolution matrix bank, needed by --prior ubersed")
     args = p.parse_args()
+    if (args.prior == "ubersed") != (args.bank is not None):
+        raise SystemExit("--bank goes with --prior ubersed, and only with it")
     if args.out.exists() and not args.force:
         raise SystemExit(f"refusing to overwrite {args.out}; pass --force if you mean it")
     z = None if args.z is None else np.load(args.z)
-    write_mock_seds(args.out, args.sample_size, args.seed, args.workers, args.chunk_size, z)
+    write_mock_seds(
+        args.out, args.sample_size, args.seed, args.workers, args.chunk_size, z, args.bank
+    )
