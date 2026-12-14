@@ -16,6 +16,7 @@ import multiprocessing as mp
 import os
 import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import nullcontext
 from functools import cache
 from pathlib import Path
 
@@ -163,13 +164,15 @@ def one_mock(index, seed, z=None, bank_file=None):
     return model, np.where(empty[row], 0.0, preds[0]), row
 
 
-def _init_worker(seed, z=None, counter=None, bank_file=None, ssp_cache=None):
+def _init_worker(seed, z=None, counter=None, bank_file=None, ssp_cache=None, setup_slots=None):
     """Set up this process and store the seed, the given redshifts and the bank file in its ``_S``.
 
     Given a shared ``counter``, the worker also pins itself to a core of its own where the
     platform allows it. XLA sizes its thread pools to the cores a process may use, so many
-    unpinned workers on a large node run out of threads. Given ``ssp_cache``, it loads the saved
-    SSP slots into its source.
+    unpinned workers on a large node run out of threads. The worker then builds its source and,
+    given ``ssp_cache``, loads the saved SSP slots into it. Given a shared ``setup_slots``
+    semaphore, it does so only while it holds a slot, which caps how many processes are at the
+    memory peak of this setup at once.
     """
     _setup_process()
     if counter is not None and hasattr(os, "sched_setaffinity"):
@@ -178,8 +181,10 @@ def _init_worker(seed, z=None, counter=None, bank_file=None, ssp_cache=None):
             counter.value += 1
         cores = sorted(os.sched_getaffinity(0))
         os.sched_setaffinity(0, {cores[k % len(cores)]})
-    if ssp_cache is not None:
-        load_ssp_cache(_get_sps().ssp, ssp_cache)
+    with nullcontext() if setup_slots is None else setup_slots:
+        sps = _get_sps()
+        if ssp_cache is not None:
+            load_ssp_cache(sps.ssp, ssp_cache)
     _S["seed"], _S["z"], _S["bank_file"] = seed, z, bank_file
 
 
@@ -215,7 +220,7 @@ def worker_block(start, stop):
 
 
 def write_mock_seds(
-    out_file, n, seed, workers=8, chunk_size=500, z=None, bank_file=None, ssp_cache=None
+    out_file, n, seed, workers=8, chunk_size=500, z=None, bank_file=None, ssp_cache=None, setups=4
 ):
     """Compute every mock in worker processes and write the h5 file.
 
@@ -239,6 +244,9 @@ def write_mock_seds(
     ssp_cache : str or pathlib.Path, optional
         File of saved SSP slots from ``hubersed.sps.ssp_cache.save_ssp_cache`` for this FSPS build.
         Given, every process loads it; otherwise each builds its slots on first use.
+    setups : int, optional
+        Most workers that build their source at the same time. The build needs more memory than
+        a worker holds afterwards.
 
     Returns
     -------
@@ -274,7 +282,10 @@ def write_mock_seds(
         ctx = mp.get_context("spawn")
         with (
             ProcessPoolExecutor(
-                workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0), bank_file, ssp_cache)
+                workers,
+                ctx,
+                _init_worker,
+                (seed, z, ctx.Value("i", 0), bank_file, ssp_cache, ctx.Semaphore(setups)),
             ) as ex,
             tqdm(total=n, desc="spectra") as bar,
         ):

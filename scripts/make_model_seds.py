@@ -30,6 +30,7 @@ if __name__ == "__main__":
     p.add_argument("--prior", choices=("baseline", "ubersed"), default="baseline")
     p.add_argument("--bank", type=Path, help="resolution matrix bank, needed by --prior ubersed")
     p.add_argument("--ssp-cache", type=Path, help="saved SSP slots of this FSPS build to load")
+    p.add_argument("--setups", type=int, default=4, help="workers that set up at the same time")
     args = p.parse_args()
     if (args.prior == "ubersed") != (args.bank is not None):
         raise SystemExit("--bank goes with --prior ubersed, and only with it")
@@ -45,4 +46,5 @@ if __name__ == "__main__":
         z,
         bank_file=args.bank,
         ssp_cache=args.ssp_cache,
+        setups=args.setups,
     )
