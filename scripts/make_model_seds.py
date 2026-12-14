@@ -29,6 +29,7 @@ if __name__ == "__main__":
     p.add_argument("--z", type=Path, help="npy file of one redshift per mock (default: uniform)")
     p.add_argument("--prior", choices=("baseline", "ubersed"), default="baseline")
     p.add_argument("--bank", type=Path, help="resolution matrix bank, needed by --prior ubersed")
+    p.add_argument("--ssp-cache", type=Path, help="saved SSP slots of this FSPS build to load")
     args = p.parse_args()
     if (args.prior == "ubersed") != (args.bank is not None):
         raise SystemExit("--bank goes with --prior ubersed, and only with it")
@@ -36,5 +37,12 @@ if __name__ == "__main__":
         raise SystemExit(f"refusing to overwrite {args.out}; pass --force if you mean it")
     z = None if args.z is None else np.load(args.z)
     write_mock_seds(
-        args.out, args.sample_size, args.seed, args.workers, args.chunk_size, z, args.bank
+        args.out,
+        args.sample_size,
+        args.seed,
+        args.workers,
+        args.chunk_size,
+        z,
+        bank_file=args.bank,
+        ssp_cache=args.ssp_cache,
     )

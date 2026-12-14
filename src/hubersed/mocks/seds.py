@@ -6,7 +6,8 @@ resolution matrix. An UberSED mock takes the DR1 coadd R of a bank row drawn wit
 seeded ``[seed, index, 1]``, the broad line columns of ``SampledColumnModel`` and the C3K ER
 library; its flux is zero where the borrowed target had no data. The h5 holds the fluxes in maggies
 on the DESI grid, theta with its labels, the redshifts, the nebular line luminosities and, for
-UberSED, the bank rows. The command line entry point is ``scripts/make_model_seds.py``.
+UberSED, the bank rows. Given a file of saved SSP slots (``hubersed.sps.ssp_cache``), every process
+loads them instead of building them. The command line entry point is ``scripts/make_model_seds.py``.
 """
 
 import hashlib
@@ -31,6 +32,7 @@ from hubersed.sps.config import SampledColumnModel, library_sigma_floor
 from hubersed.sps.line_columns import BROAD_EW, build_columns
 from hubersed.sps.line_ew_limits import ION_LIMITS
 from hubersed.sps.lsf import DESI_WAV, build_desi_resolution_matrix
+from hubersed.sps.ssp_cache import load_ssp_cache
 
 # Rest-frame range of the UberSED fitted pixels, inside the 12.7 km/s window of C3K ER.
 REST_WINDOW = (3320.0, 9000.0)  # Angstrom
@@ -161,12 +163,13 @@ def one_mock(index, seed, z=None, bank_file=None):
     return model, np.where(empty[row], 0.0, preds[0]), row
 
 
-def _init_worker(seed, z=None, counter=None, bank_file=None):
+def _init_worker(seed, z=None, counter=None, bank_file=None, ssp_cache=None):
     """Set up this process and store the seed, the given redshifts and the bank file in its ``_S``.
 
     Given a shared ``counter``, the worker also pins itself to a core of its own where the
     platform allows it. XLA sizes its thread pools to the cores a process may use, so many
-    unpinned workers on a large node run out of threads.
+    unpinned workers on a large node run out of threads. Given ``ssp_cache``, it loads the saved
+    SSP slots into its source.
     """
     _setup_process()
     if counter is not None and hasattr(os, "sched_setaffinity"):
@@ -175,6 +178,8 @@ def _init_worker(seed, z=None, counter=None, bank_file=None):
             counter.value += 1
         cores = sorted(os.sched_getaffinity(0))
         os.sched_setaffinity(0, {cores[k % len(cores)]})
+    if ssp_cache is not None:
+        load_ssp_cache(_get_sps().ssp, ssp_cache)
     _S["seed"], _S["z"], _S["bank_file"] = seed, z, bank_file
 
 
@@ -209,7 +214,9 @@ def worker_block(start, stop):
     return start, stop, flux, theta, z, line_lum, bank_row
 
 
-def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None, bank_file=None):
+def write_mock_seds(
+    out_file, n, seed, workers=8, chunk_size=500, z=None, bank_file=None, ssp_cache=None
+):
     """Compute every mock in worker processes and write the h5 file.
 
     Parameters
@@ -229,6 +236,9 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None, bank_f
     bank_file : str or pathlib.Path, optional
         npz of DR1 coadd resolution matrices from ``scripts/make_resolution_bank.py``. Given, the
         mocks are UberSED mocks; otherwise baseline mocks.
+    ssp_cache : str or pathlib.Path, optional
+        File of saved SSP slots from ``hubersed.sps.ssp_cache.save_ssp_cache`` for this FSPS build.
+        Given, every process loads it; otherwise each builds its slots on first use.
 
     Returns
     -------
@@ -238,7 +248,7 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None, bank_f
     if z is not None and len(z) != n:
         raise ValueError(f"z has {len(z)} values for {n} mocks")
     _setup_process()
-    _init_worker(seed, z, bank_file=bank_file)
+    _init_worker(seed, z, bank_file=bank_file, ssp_cache=ssp_cache)
     model, _, _ = one_mock(0, seed, None if z is None else z[0], bank_file)  # labels, line waves
     labels = model.theta_labels()
     n_wave, n_lines = DESI_WAV.size, len(model._eline_wave)
@@ -246,6 +256,8 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None, bank_f
     with h5py.File(out_file, "w") as hf:
         hf.attrs.update(seed=seed, sample_size=n, sfh_mean="zero", theta_labels=labels)
         hf.attrs["z_given"] = z is not None
+        if ssp_cache is not None:
+            hf.attrs["ssp_cache"] = str(ssp_cache)
         hf.create_dataset("wavelength", data=DESI_WAV, compression="gzip")
         hf.create_dataset("line_wave", data=np.asarray(model._eline_wave, float))
         flux = hf.create_dataset("fluxes", (n, n_wave), np.float32, compression="gzip")
@@ -262,7 +274,7 @@ def write_mock_seds(out_file, n, seed, workers=8, chunk_size=500, z=None, bank_f
         ctx = mp.get_context("spawn")
         with (
             ProcessPoolExecutor(
-                workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0), bank_file)
+                workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0), bank_file, ssp_cache)
             ) as ex,
             tqdm(total=n, desc="spectra") as bar,
         ):
