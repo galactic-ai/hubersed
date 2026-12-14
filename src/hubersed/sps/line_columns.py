@@ -1,6 +1,7 @@
 """Free line columns for the Cue model, with the ions, the line widths and the prospect columns."""
 
 import numpy as np
+from astropy.constants import c
 
 BALMER_PREFIX = "Ba-"
 SIGMA_NARROW_MIN = 10.0  # km/s
@@ -18,6 +19,11 @@ WEAK = ("free", "auroral")  # narrow classes that get a free narrow column
 # The broad columns whose amplitudes are parameters: column name to its rest-frame EW parameter.
 BROAD_EW = {"H broad": "ew_broad_h", "[OII] broad": "ew_broad_oii", "[OIII] broad": "ew_broad_oiii",
             "[NII] broad": "ew_broad_nii"}  # fmt: skip
+# Lines the fits mask instead of modelling (2026-11-25 ladder steps 9-10), each within MASK_KMS
+MASK_KMS = 500.0  # half-width of each line mask
+MASK_LINES = ("[O I] 6300", "[O I] 6363", "[S II] 6716", "[S II] 6731", "[Ar III] 7135",
+              "[S III] 6312", "[S III] 9069", "[O III] 4363", "[O II] 7323", "[O II] 7332",
+              "[N II] 5755")  # fmt: skip
 # Each ion: Cue line names, narrow class, broad width ("balmer", "forb" or None for no broad part).
 IONS = {
     "H": dict(lines=None, narrow="tied", broad="balmer"),
@@ -181,3 +187,11 @@ def build_columns(names, limits):
             name = f"{ion} broad"
             broad.append(LineColumn(name, lines, float(limits[name]), width, "eline_vbroad", False))
     return weak + broad
+
+
+def line_mask(wave_obs, z, rest, kms=MASK_KMS):
+    """Return True at observed wavelengths within ``kms`` of any rest wavelength in ``rest``."""
+    centre = np.asarray(rest, float)[None, :] * (1 + z)
+    return np.any(
+        np.abs(np.asarray(wave_obs)[:, None] / centre - 1) < kms / c.to_value("km/s"), axis=1
+    )

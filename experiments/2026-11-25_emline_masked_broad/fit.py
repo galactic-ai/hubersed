@@ -31,7 +31,6 @@ import fsps
 import numpy as np
 from fit_fork import jax_backend_started, pin_worker
 from poco import NodePool, latest_state, serve
-from prospect.sources.constants import ckms
 
 from hubersed.conversion import DESI_FLAM, ivar_to_maggies, to_maggies
 from hubersed.io import desi as desi_io
@@ -43,7 +42,13 @@ from hubersed.sps.config import (
     build_full_cue_model,
     library_sigma_floor,
 )
-from hubersed.sps.line_columns import BROAD_EW, add_line_params, build_columns
+from hubersed.sps.line_columns import (
+    BROAD_EW,
+    MASK_LINES,
+    add_line_params,
+    build_columns,
+    line_mask,
+)
 from hubersed.sps.parameter_file import WAVE_OBS, build_cue_sps
 from hubersed.sps.utils import universe_age_gyr
 
@@ -66,20 +71,10 @@ STEMS = {
     10: f"step10_recoadd_masked_broad_neff{POCO['n_effective']}",
 }
 RECOADD_STEPS = (10,)  # steps fitted to the recoadd instead of the DR1 coadd
-MASK_KMS = 500.0  # half-width of each line mask
-MASK_LINES = ("[O I] 6300", "[O I] 6363", "[S II] 6716", "[S II] 6731", "[Ar III] 7135",
-              "[S III] 6312", "[S III] 9069", "[O III] 4363", "[O II] 7323", "[O II] 7332",
-              "[N II] 5755")  # fmt: skip
 if os.environ.get("SPEC_DATA"):  # staged Parquet dataset; data/ is not mounted on compute nodes
     desi_io.load_spectrum.__defaults__ = (
         Path(os.environ["SPEC_DATA"]) / "datasets" / "desi_sv3_bright_v1",
     )
-
-
-def line_mask(wave_obs, z, rest, kms=MASK_KMS):
-    """Return True at observed wavelengths within ``kms`` of any rest wavelength in ``rest``."""
-    centre = np.asarray(rest, float)[None, :] * (1 + z)
-    return np.any(np.abs(np.asarray(wave_obs)[:, None] / centre - 1) < kms / ckms, axis=1)
 
 
 def load_data(recoadd=False):
