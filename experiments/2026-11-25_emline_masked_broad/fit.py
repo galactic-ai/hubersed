@@ -31,16 +31,19 @@ import fsps
 import numpy as np
 from fit_fork import jax_backend_started, pin_worker
 from poco import NodePool, latest_state, serve
-from prospect.models.sedmodel import HyperSpecModel
-from prospect.sources.constants import ckms, lightspeed
-from scipy.sparse import csc_matrix
+from prospect.sources.constants import ckms
 
 from hubersed.conversion import DESI_FLAM, ivar_to_maggies, to_maggies
 from hubersed.io import desi as desi_io
 from hubersed.io.desi import load_resolution_npz, load_spectrum
 from hubersed.paths import PATHS
-from hubersed.sps.config import build_continuum_model, build_full_cue_model, library_sigma_floor
-from hubersed.sps.line_columns import add_line_params, build_columns
+from hubersed.sps.config import (
+    SampledColumnModel,
+    build_continuum_model,
+    build_full_cue_model,
+    library_sigma_floor,
+)
+from hubersed.sps.line_columns import BROAD_EW, add_line_params, build_columns
 from hubersed.sps.parameter_file import WAVE_OBS, build_cue_sps
 from hubersed.sps.utils import universe_age_gyr
 
@@ -67,39 +70,10 @@ MASK_KMS = 500.0  # half-width of each line mask
 MASK_LINES = ("[O I] 6300", "[O I] 6363", "[S II] 6716", "[S II] 6731", "[Ar III] 7135",
               "[S III] 6312", "[S III] 9069", "[O III] 4363", "[O II] 7323", "[O II] 7332",
               "[N II] 5755")  # fmt: skip
-BROAD_EW = {"H broad": "ew_broad_h", "[OII] broad": "ew_broad_oii", "[OIII] broad": "ew_broad_oiii",
-            "[NII] broad": "ew_broad_nii"}  # fmt: skip
 if os.environ.get("SPEC_DATA"):  # staged Parquet dataset; data/ is not mounted on compute nodes
     desi_io.load_spectrum.__defaults__ = (
         Path(os.environ["SPEC_DATA"]) / "datasets" / "desi_sv3_bright_v1",
     )
-
-
-class SampledColumnModel(HyperSpecModel):
-    """HyperSpecModel whose line columns take their amplitudes from rest-frame EW parameters.
-
-    The fork marginalises the column amplitudes in ``_marginalise_columns``. Here each column's flux
-    is its EW parameter (``BROAD_EW``) times (1 + z) times the continuum after R' at the column's
-    strongest line, the conversion the fork uses for its upper bound. Nothing is added to
-    ``_ln_eline_penalty``, so the likelihood is Prospector's Gaussian one.
-    """
-
-    def _marginalise_columns(self, obs, rprime, columns, spec, response):
-        """Return the line spectrum of the columns at their sampled amplitudes, before the response."""
-        idx = np.array([c[0] for c in columns])
-        centre = np.array([c[3] for c in columns])
-        names = [BROAD_EW[self.line_columns[j].name] for j in idx]
-        ew = np.array([float(np.atleast_1d(self.params[n])[0]) for n in names])
-        a = 1 + float(np.atleast_1d(self._zred)[0])
-        cont = np.interp(centre, obs.wavelength, self._resolved_continuum)
-        flux = ew * a * cont * lightspeed / centre**2
-        rows = np.concatenate([c[1] for c in columns])
-        cols = np.repeat(np.arange(len(columns)), [c[1].size for c in columns])
-        fine = csc_matrix((np.concatenate([c[2] for c in columns]), (rows, cols)),
-                          shape=(rprime.shape[1], len(columns)))  # fmt: skip
-        self._line_marginal = None
-        self._line_column_index = idx
-        return (rprime @ fine).toarray() @ flux
 
 
 def line_mask(wave_obs, z, rest, kms=MASK_KMS):

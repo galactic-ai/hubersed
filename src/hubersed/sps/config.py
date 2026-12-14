@@ -11,7 +11,10 @@ from prospect.models.priors import ClippedNormal, LogUniform, TopHat, Uniform
 from prospect.models.sedmodel import HyperSpecModel
 from prospect.models.templates import TemplateLibrary, adjust_stochastic_params
 from prospect.models.transforms import dustratio_to_dust1
+from prospect.sources.constants import lightspeed
+from scipy.sparse import csc_matrix
 
+from hubersed.sps.line_columns import BROAD_EW
 from hubersed.sps.utils import luminosity_distance_mpc, make_stochastic_agebins, universe_age_gyr
 
 # ── Default initial values ───────────────────────────────────────────────────
@@ -374,3 +377,33 @@ def build_full_cue_model(continuum_template, theta_best_cont, cont_model, *, fre
 
     full_template = adjust_stochastic_params(full_template)
     return HyperSpecModel(full_template), full_template
+
+
+class SampledColumnModel(HyperSpecModel):
+    """HyperSpecModel whose line columns take their amplitudes from rest-frame EW parameters.
+
+    The fork marginalises the column amplitudes in ``_marginalise_columns``. Here each column's flux
+    is its EW parameter (``BROAD_EW``) times (1 + z) times the continuum after R' at the column's
+    strongest line, the conversion the fork uses for its upper bound. Nothing is added to
+    ``_ln_eline_penalty``, so the likelihood is Prospector's Gaussian one.
+    """
+
+    def _marginalise_columns(self, obs, rprime, columns, spec, response):
+        """Return the line spectrum of the columns at their sampled amplitudes, before the response."""
+        idx = np.array([c[0] for c in columns])
+        centre = np.array([c[3] for c in columns])
+        names = [BROAD_EW[self.line_columns[j].name] for j in idx]
+        ew = np.array([float(np.atleast_1d(self.params[n])[0]) for n in names])
+        a = 1 + float(np.atleast_1d(self._zred)[0])
+        cont = np.interp(centre, obs.wavelength, self._resolved_continuum)
+        flux = ew * a * cont * lightspeed / centre**2
+
+        rows = np.concatenate([c[1] for c in columns])
+        cols = np.repeat(np.arange(len(columns)), [c[1].size for c in columns])
+        fine = csc_matrix((np.concatenate([c[2] for c in columns]), (rows, cols)),
+                          shape=(rprime.shape[1], len(columns)))  # fmt: skip
+
+        self._line_marginal = None
+        self._line_column_index = idx
+
+        return (rprime @ fine).toarray() @ flux
