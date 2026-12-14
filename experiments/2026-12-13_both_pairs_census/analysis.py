@@ -6,7 +6,7 @@ INPUTS: rules.tsv here (rules.py), data/datasets/desi_sv3_bright_v1, data/fastsp
 cutouts cached by earlier galleries.
 SEED: none.
 COMMAND: ``uv run python experiments/2026-12-13_both_pairs_census/analysis.py``.
-RESULT: pending (rerun on the 3,899).
+RESULT: 2026-12-14. 3,899 figures, as figures.tsv.
 FIGURES: results/2026-12-13_both_pairs_census/<NNNN>_<TARGETID>.png, NNNN in TARGETID order.
 """
 
