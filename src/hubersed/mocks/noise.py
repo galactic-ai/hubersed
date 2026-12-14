@@ -8,6 +8,7 @@ units of A (1e-17 erg/s/cm^2/A). ``SigmaNoise`` uses both to add noise to mocks,
 """
 
 import copy
+import hashlib
 import multiprocessing as mp
 
 import astropy.units as u
@@ -333,13 +334,13 @@ BLOCK = 1024  # mocks per worker task; the seeds follow the block index
 _W = {}  # per-worker state set by _init_noise_worker
 
 
-def _init_noise_worker(input_file, flow_file, spender_file, device, seed, start=0):
+def _init_noise_worker(input_file, flow_file, spender_file, device, seed, start=0, empty=None):
     """Load the noise model and open the mock h5 in this worker, on one torch thread."""
     torch.set_num_threads(1)
     _W["noise"] = SigmaNoise(flow_file, spender_file, device=device)
     _W["h5"] = h5py.File(input_file, "r")
     _W["wavelength"] = torch.tensor(_W["h5"]["wavelength"][:])
-    _W["seed"], _W["start"] = seed, start
+    _W["seed"], _W["start"], _W["empty"] = seed, start, empty
 
 
 def _noisy_block(block):
@@ -362,6 +363,10 @@ def _noisy_block(block):
         return len(z), None
 
     spec, w = noise.add(flux[keep, :N_WAVE].numpy(), norm[keep], rng)
+    if _W["empty"] is not None:
+        # flux 0 and weight 0 where the borrowed DR1 target has no data, as in its coadd
+        empty = _W["empty"][h["priors/bank_row"][i : i + BLOCK][keep]]
+        spec[empty], w[empty] = 0.0, 0.0
     return len(z), {
         "spec": spec.astype(np.float32),
         "w": w.astype(np.float32),
@@ -373,7 +378,15 @@ def _noisy_block(block):
 
 
 def write_noisy_mocks(
-    input_file, outdir, flow_file, spender_file, workers=1, device="cpu", seed=42, start=0
+    input_file,
+    outdir,
+    flow_file,
+    spender_file,
+    workers=1,
+    device="cpu",
+    seed=42,
+    start=0,
+    bank_file=None,
 ):
     """Add sigma-flow noise to the mocks of an h5 file and write a spender Parquet dataset.
 
@@ -382,7 +395,8 @@ def write_noisy_mocks(
     ``start`` plus the mock's row in the h5 file. Blocks of ``BLOCK`` mocks run in worker
     processes, each seeded from ``[seed, start // BLOCK + block]``, so the output does not
     depend on ``workers``, and a nonzero ``start`` gives target_ids and noise streams that do
-    not repeat those of another file.
+    not repeat those of another file. UberSED mocks get flux 0 and weight 0 where the DR1 target
+    of their bank row has no data.
 
     Parameters
     ----------
@@ -401,6 +415,8 @@ def write_noisy_mocks(
         Base seed. The default is 42.
     start : int, optional
         target_id of the first mock, a multiple of ``BLOCK``. The default is 0.
+    bank_file : str or pathlib.Path, optional
+        The R bank of UberSED mocks, whose md5 must match the h5's ``bank_md5``.
 
     Returns
     -------
@@ -411,6 +427,13 @@ def write_noisy_mocks(
         raise ValueError(f"start must be a multiple of {BLOCK}")
     with h5py.File(input_file, "r") as h:
         n_mocks = len(h["priors/redshifts"])
+        bank_md5 = h.attrs.get("bank_md5")
+    empty = None
+    if bank_md5 is not None:
+        if bank_file is None or hashlib.md5(open(bank_file, "rb").read()).hexdigest() != bank_md5:
+            raise ValueError(f"{input_file} needs the R bank it was made with, md5 {bank_md5}")
+        with np.load(bank_file) as b:
+            empty = b["empty"]
 
     def batches(pool):
         """Yield the kept mocks of each block, in block order, and show the counts."""
@@ -425,7 +448,7 @@ def write_noisy_mocks(
                 yield cols
 
     # spawn, not fork: torch in a forked child can hang
-    initargs = (input_file, flow_file, spender_file, device, seed, start)
+    initargs = (input_file, flow_file, spender_file, device, seed, start, empty)
     with mp.get_context("spawn").Pool(workers, _init_noise_worker, initargs) as pool:
         features = get_features(N_WAVE, ["target_id"])
         return write_dataset(str(outdir), batches(pool), features, ["target_id"])

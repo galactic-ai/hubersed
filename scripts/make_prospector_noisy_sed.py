@@ -21,6 +21,7 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=1, help="worker processes")
     ap.add_argument("--seed", type=int, default=42, help="base seed of the noise blocks")
     ap.add_argument("--start", type=int, default=0, help="target_id of the first mock")
+    ap.add_argument("--bank", type=Path, help="R bank of UberSED mocks")
     args = ap.parse_args()
 
     counts = write_noisy_mocks(
@@ -32,5 +33,6 @@ if __name__ == "__main__":
         device=args.device,
         seed=args.seed,
         start=args.start,
+        bank_file=args.bank,
     )
     print(f"wrote {sum(counts.values())} mocks to {args.outdir}, split counts {counts}")
