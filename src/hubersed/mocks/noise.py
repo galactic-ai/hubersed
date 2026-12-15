@@ -334,13 +334,17 @@ BLOCK = 1024  # mocks per worker task; the seeds follow the block index
 _W = {}  # per-worker state set by _init_noise_worker
 
 
-def _init_noise_worker(input_file, flow_file, spender_file, device, seed, start=0, empty=None):
-    """Load the noise model and open the mock h5 in this worker, on one torch thread."""
+def _init_noise_worker(input_file, flow_file, spender_file, device, seed, start=0, bank_file=None):
+    """Load the noise model, the mock h5 and the bank's empty pixels in this worker, on one torch thread."""
     torch.set_num_threads(1)
     _W["noise"] = SigmaNoise(flow_file, spender_file, device=device)
     _W["h5"] = h5py.File(input_file, "r")
     _W["wavelength"] = torch.tensor(_W["h5"]["wavelength"][:])
-    _W["seed"], _W["start"], _W["empty"] = seed, start, empty
+    _W["seed"], _W["start"], _W["empty"] = seed, start, None
+    # read here: a large argument makes spawn start the workers one at a time
+    if bank_file is not None:
+        with np.load(bank_file) as b:
+            _W["empty"] = b["empty"]
 
 
 def _noisy_block(block):
@@ -428,12 +432,10 @@ def write_noisy_mocks(
     with h5py.File(input_file, "r") as h:
         n_mocks = len(h["priors/redshifts"])
         bank_md5 = h.attrs.get("bank_md5")
-    empty = None
-    if bank_md5 is not None:
-        if bank_file is None or hashlib.md5(open(bank_file, "rb").read()).hexdigest() != bank_md5:
-            raise ValueError(f"{input_file} needs the R bank it was made with, md5 {bank_md5}")
-        with np.load(bank_file) as b:
-            empty = b["empty"]
+    if bank_md5 is None:
+        bank_file = None
+    elif bank_file is None or hashlib.md5(open(bank_file, "rb").read()).hexdigest() != bank_md5:
+        raise ValueError(f"{input_file} needs the R bank it was made with, md5 {bank_md5}")
 
     def batches(pool):
         """Yield the kept mocks of each block, in block order, and show the counts."""
@@ -448,7 +450,7 @@ def write_noisy_mocks(
                 yield cols
 
     # spawn, not fork: torch in a forked child can hang
-    initargs = (input_file, flow_file, spender_file, device, seed, start, empty)
+    initargs = (input_file, flow_file, spender_file, device, seed, start, bank_file)
     with mp.get_context("spawn").Pool(workers, _init_noise_worker, initargs) as pool:
         features = get_features(N_WAVE, ["target_id"])
         return write_dataset(str(outdir), batches(pool), features, ["target_id"])
