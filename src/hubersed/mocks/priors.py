@@ -105,7 +105,7 @@ def ubersed_params(z, sigma_floor):
         "sigma_smooth": priors.TopHat(mini=sigma_floor, maxi=400.0),  # km/s
     }
     free.update({p: priors.LogUniform(mini=0.01, maxi=limits[c]) for c, p in BROAD_EW.items()})
-    return add_line_params(set_free(t, free), "ratio")
+    return add_line_params(set_free(t, free))
 
 
 def set_free(t, free):

@@ -108,7 +108,7 @@ def load_data(recoadd=False):
     return z, np.where(good, flux, 0.0), unc, good, r
 
 
-def make_params(z, cue, lines=True, floor=None, afe_zero=False, widths="ratio"):
+def make_params(z, cue, lines=True, floor=None, afe_zero=False):
     """Return the parameter specification with the Cue model, fixed tau_in and 10-13 hyper priors.
 
     Parameters
@@ -119,8 +119,6 @@ def make_params(z, cue, lines=True, floor=None, afe_zero=False, widths="ratio"):
         The sigma_smooth prior floor, default the library resolution over rest 3320-9000 A.
     afe_zero : bool
         Add afe fixed at 0.
-    widths : str
-        "split" for steps 5-6, "ratio" for steps 7-8 and the mocks.
     """
     from prospect.models.priors import LogUniform
 
@@ -139,7 +137,7 @@ def make_params(z, cue, lines=True, floor=None, afe_zero=False, widths="ratio"):
     tmpl["tau_eq"]["init"] = 0.1
     if afe_zero:
         tmpl["afe"] = {"N": 1, "isfree": False, "init": 0.0}
-    return add_line_params(tmpl, widths) if lines else tmpl
+    return add_line_params(tmpl) if lines else tmpl
 
 
 def f08():
@@ -177,7 +175,7 @@ def build(step=9):
     cue = build_cue_sps()
     assert cue.ssp.libraries[1] in ("c3k_er", b"c3k_er"), cue.ssp.libraries
     z, flux, unc, good, r = load_data(recoadd=step in RECOADD_STEPS)
-    params = make_params(z, cue, lines=True, widths="ratio")
+    params = make_params(z, cue, lines=True)
     limits = json.loads(LIMITS.read_text())
     for col, name in BROAD_EW.items():
         params[name] = dict(N=1, isfree=True, init=0.1 * limits[col], units="rest-frame EW, A",
@@ -186,7 +184,7 @@ def build(step=9):
     names = np.char.strip(info["name"].astype(str))
     assert np.isin(MASK_LINES, names).all(), "a masked line is not in the model's line list"
     good = good & ~line_mask(WAVE_OBS, z, info["wave"][np.isin(names, MASK_LINES)])
-    columns = [c for c in build_columns(names, limits) if c.name in BROAD_EW]
+    columns = build_columns(names, limits)
     model = SampledColumnModel(params, line_columns=columns)
     obs = ResolutionMatrixSpectrum(
         wavelength=r["wave"], resolution_matrix=r["res"], flux=np.where(good, flux, 0.0),

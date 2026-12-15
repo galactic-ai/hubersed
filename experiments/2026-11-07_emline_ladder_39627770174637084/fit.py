@@ -1,7 +1,8 @@
-"""Ladder steps 3-8 of 39627770174637084 (``--step``, default 5). Step 5 is described here.
+"""Ladder steps 1-4 of 39627770174637084 (``--step``, default 4).
 
-Step 5 is step 4 plus free weak-ion lines and broad H, [OII], [OIII], [NII], [SII], [OI], uniform
-in EW up to W. Steps 7-8 are 5-6 with width ratio TopHat(1.2, 40) and narrow TopHat(10, 450) km/s.
+The steps are MILES, C3K HR, C3K ER with the median LSF and C3K ER with the DR1 R matrix. Steps 5-8
+(free line columns) are retired and their outputs stay in results; 2026-11-25_emline_masked_broad
+fits the current line model (steps 9-10).
 
 COMMAND: from the repository root,
 ``PYTHONPATH=<C3K_ER fsps site>:experiments/2026-10-15_broadline_free_amplitude
@@ -14,7 +15,6 @@ OUTPUT: results/2026-11-07_emline_ladder_39627770174637084/<STEMS[step]>/ (pmc_<
 
 import argparse
 import importlib.util
-import json
 import multiprocessing as mp
 import os
 import resource
@@ -35,22 +35,14 @@ from hubersed.io import desi as desi_io
 from hubersed.io.desi import load_resolution_npz, load_spectrum
 from hubersed.paths import PATHS
 from hubersed.sps.config import build_continuum_model, build_full_cue_model, library_sigma_floor
-from hubersed.sps.line_columns import add_line_params, build_columns
 from hubersed.sps.parameter_file import WAVE_OBS, build_cue_sps
 from hubersed.sps.utils import universe_age_gyr
 
 TID = 39627770174637084
 REST_MIN, REST_MAX = 3320.0, 9000.0
-RECOADD_NPZ = (  # row-weighted recoadd with corrected calibration and ivar (10-09 ivar_recompute.py)
-    PATHS["RESULTS"]
-    / "2026-10-09_nautilus_c3k_er_broadline"
-    / str(TID)
-    / "resolution_matrix_rows_ivar.npz"
-)
 DR1_NPZ = (
     PATHS["RESULTS"] / "2026-10-09_nautilus_c3k_er_broadline" / str(TID) / "resolution_matrix.npz"
 )
-LIMITS = PATHS["RESULTS"] / "2026-11-06_line_ew_prior" / "ion_limits.json"
 OUT = PATHS["RESULTS"] / "2026-11-07_emline_ladder_39627770174637084"
 POCO = dict(n_effective=1024, n_active=512, n_max_steps=300, n_total=4096, n_evidence=4096)
 STEMS = {
@@ -58,24 +50,13 @@ STEMS = {
     2: f"step2_dr1_c3khr_degraded_cue_neff{POCO['n_effective']}",
     3: f"step3_dr1_median_cue_neff{POCO['n_effective']}",
     4: f"step4_dr1_rmatrix_cue_neff{POCO['n_effective']}",
-    5: f"step5_dr1_rmatrix_cols_neff{POCO['n_effective']}",
-    6: f"step6_recoadd_rmatrix_cols_neff{POCO['n_effective']}",
-    7: f"step7_dr1_rmatrix_cols_ratio_neff{POCO['n_effective']}",
-    8: f"step8_recoadd_rmatrix_cols_ratio_neff{POCO['n_effective']}",
 }
-RECOADD_STEPS = (6, 8)  # steps fitted to the recoadd instead of the DR1 coadd
 if os.environ.get("SPEC_DATA"):  # staged spender files; Corral is not mounted on compute nodes
     desi_io.DATA_PATH = Path(os.environ["SPEC_DATA"])
 
 
-def load_data(recoadd=False):
-    """Return the redshift, flux and uncertainty in maggies, fitted pixels and the R matrix.
-
-    Parameters
-    ----------
-    recoadd : bool
-        False takes load_spectrum and the DR1 R, True (step 6) the recoadd npz flux, ivar and R.
-    """
+def load_data():
+    """Return the redshift, flux and uncertainty in maggies, fitted pixels and the DR1 R matrix."""
     s = load_spectrum(TID)
     z = float(s.redshift.value)
     wave = WAVE_OBS * u.AA
@@ -89,29 +70,19 @@ def load_data(recoadd=False):
     assert np.allclose(r["wave"], WAVE_OBS, rtol=0, atol=1e-3), "R grid differs from WAVE_OBS"
     check = to_maggies(wave, r["flux"] * DESI_FLAM).value
     assert np.allclose(check[good], flux[good], rtol=1e-5, atol=0), "npz flux differs from DR1"
-    if recoadd:
-        r = load_resolution_npz(RECOADD_NPZ)
-        assert np.allclose(r["wave"], WAVE_OBS, rtol=0, atol=1e-3), "R grid differs from WAVE_OBS"
-        good &= r["ivar"] > 0
-        flux = to_maggies(wave, r["flux"] * DESI_FLAM).value
-        ivar = ivar_to_maggies(wave, np.where(good, r["ivar"], 1.0) * DESI_FLAM**-2).value
     unc = np.where(good, 1 / np.sqrt(np.where(good, ivar, 1.0)), np.inf)
     return z, np.where(good, flux, 0.0), unc, good, r
 
 
-def make_params(z, cue, lines=True, floor=None, afe_zero=False, widths="ratio"):
+def make_params(z, cue, floor=None, afe_zero=False):
     """Return the parameter specification with the Cue model, fixed tau_in and 10-13 hyper priors.
 
     Parameters
     ----------
-    lines : bool
-        Add the line widths and broad offset (add_line_params).
     floor : float, optional
         The sigma_smooth prior floor, default the library resolution over rest 3320-9000 A.
     afe_zero : bool
         Add afe fixed at 0.
-    widths : str
-        "split" for steps 5-6, "ratio" for steps 7-8 and the mocks.
     """
     from prospect.models.priors import LogUniform
 
@@ -130,7 +101,7 @@ def make_params(z, cue, lines=True, floor=None, afe_zero=False, widths="ratio"):
     tmpl["tau_eq"]["init"] = 0.1
     if afe_zero:
         tmpl["afe"] = {"N": 1, "isfree": False, "init": 0.0}
-    return add_line_params(tmpl, widths) if lines else tmpl
+    return tmpl
 
 
 def f08():
@@ -155,12 +126,12 @@ def build_library_step(step):
         floor = 10.0
     else:
         floor = library_sigma_floor(cue, *m.rebin.LIBRARIES["c3k_hr"]["window"])
-    params = make_params(z, cue, lines=False, floor=floor, afe_zero=step == 2)
+    params = make_params(z, cue, floor=floor, afe_zero=step == 2)
     obs = m.make_obs(z, np.where(good, flux, 0.0), unc, good, target_kms, cue)
     return obs, HyperSpecModel(params), cue
 
 
-def build(step=5):
+def build(step=4):
     """Return ([observation], model, cue) of ``step``, the likelihood builder of fit_model."""
     from prospect.models.sedmodel import HyperSpecModel
     from prospect.observation import ResolutionMatrixSpectrum
@@ -170,14 +141,8 @@ def build(step=5):
 
     cue = build_cue_sps()
     assert cue.ssp.libraries[1] in ("c3k_er", b"c3k_er"), cue.ssp.libraries
-    z, flux, unc, good, r = load_data(recoadd=step in RECOADD_STEPS)
-    params = make_params(z, cue, lines=step >= 5, widths="split" if step in (5, 6) else "ratio")
-    if step >= 5:
-        names = HyperSpecModel(params).emline_info["name"]
-        columns = build_columns(names, json.loads(LIMITS.read_text()))
-        model = HyperSpecModel(params, line_columns=columns)
-    else:
-        model = HyperSpecModel(params)
+    z, flux, unc, good, r = load_data()
+    model = HyperSpecModel(make_params(z, cue))
     if step == 3:
         from hubersed.fitting.map_fits import LSF
         from hubersed.sps.parameter_file import build_obs
@@ -203,8 +168,6 @@ def check(pool, step):
     print(
         f"n_pix {int(obs.mask.sum())}; sigma_smooth prior {model.config_dict['sigma_smooth']['prior']}"
     )
-    columns = getattr(model, "line_columns", None) or []
-    print("columns: " + ", ".join(f"{c.name} (W {c.ew_max:.1f})" for c in columns))
     if hasattr(fsps.fsps, "_ssp_cache_key"):
         same = fsps.fsps._ssp_cache_inputs(cue.ssp.params) == fsps.fsps._ssp_cache_key
         print(f"Cue SSP inputs match the prebuilt SSPs: {same}")
@@ -258,26 +221,11 @@ _PREDICT = {}
 
 
 def predict_one(theta, step):
-    """Return the model spectrum at ``theta`` and, for step 5, the free-column EWs in Angstrom."""
-    from prospect.models import line_marginalisation as lm
-
+    """Return the model spectrum at ``theta``."""
     if step not in _PREDICT:
         _PREDICT[step] = build(step)
     observations, model, cue = _PREDICT[step]
-    spec = model.predict(theta, observations, sps=cue)[0][0]
-    if step < 5:
-        return np.asarray(spec), None
-    ew = np.full(len(model.line_columns), np.nan)
-    res, used = model._line_marginal, model._line_column_index
-    if res is not None and len(used):
-        upper = model._line_column_upper
-        amp = lm.truncated_mean(res.amplitude, res.covariance, upper, res.blocks)
-        fitted = np.zeros(len(used), bool)
-        for blk in res.blocks:
-            fitted[blk] = True
-        w = np.array([model.line_columns[j].ew_max for j in used])
-        ew[np.asarray(used)[fitted]] = (amp * w / upper)[fitted]
-    return np.asarray(spec), ew
+    return np.asarray(model.predict(theta, observations, sps=cue)[0][0])
 
 
 def predict(pool, step):
@@ -294,7 +242,7 @@ def predict(pool, step):
     out = pool.map(partial(predict_one, step=step), thetas)
     observations, model, _ = build(step)
     obs = observations[0]
-    spec = np.array([o[0] for o in out])
+    spec = np.array(out)
     flux, unc, mask = np.asarray(obs.flux), np.asarray(obs.uncertainty), np.asarray(obs.mask, bool)
     save = dict(
         wave=np.asarray(obs.wavelength), flux=flux, unc=unc, mask=mask, labels=model.theta_labels(),
@@ -305,14 +253,6 @@ def predict(pool, step):
         chi2_ml=float(np.nansum(np.where(mask, ((flux - spec[0]) / unc) ** 2, np.nan))),
         n_pix=int(mask.sum()),
     )  # fmt: skip
-    if step >= 5:
-        ew = np.array([o[1] for o in out])
-        save.update(
-            column_names=[c.name for c in model.line_columns],
-            column_wmax=[c.ew_max for c in model.line_columns],
-            ew_ml=ew[0], ew_p16=np.nanpercentile(ew[1:], 16, axis=0),
-            ew_p50=np.nanpercentile(ew[1:], 50, axis=0), ew_p84=np.nanpercentile(ew[1:], 84, axis=0),
-        )  # fmt: skip
     np.savez(folder / "predict.npz", **save)
     print(
         f"step {step}: chi2_ml {save['chi2_ml']:.1f} on {save['n_pix']} pixels, wrote predict.npz"
@@ -430,7 +370,7 @@ def main():
     """Build the SSPs, fork the pool, then check or run (one MPI rank per node with --mpi)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["check", "run", "predict"])
-    parser.add_argument("--step", type=int, choices=sorted(STEMS), default=5)
+    parser.add_argument("--step", type=int, choices=sorted(STEMS), default=4)
     parser.add_argument("--pool", type=int, default=0, help="0 sizes it from the commit room")
     parser.add_argument("--gib-worker", type=float, default=GIB_WORKER, help="commit per worker")
     parser.add_argument("--no-free", action="store_true", help="keep speclib (MILES build)")

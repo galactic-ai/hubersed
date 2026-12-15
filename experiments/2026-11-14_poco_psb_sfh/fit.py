@@ -220,7 +220,7 @@ def model_l(z, floor):
     from hubersed.sps.line_columns import build_columns
 
     lad = ladder_module()
-    params = lad.make_params(z, None, lines=True, floor=floor, widths="ratio")
+    params = lad.make_params(z, None, lines=True, floor=floor)
     names = HyperSpecModel(params).emline_info["name"]
     columns = build_columns(names, json.loads(lad.LIMITS.read_text()))
     return HyperSpecModel(params, line_columns=columns)

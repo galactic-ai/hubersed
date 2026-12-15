@@ -5,8 +5,8 @@ surviving to formed stellar mass that the model's predict returns, so the surviv
 logmass + log10(mfrac). One process, no pool.
 
 COMMAND: with the step's FSPS build and PYTHONPATH as for fit.py, from the repository root,
-``uv run --no-sync python experiments/2026-11-07_emline_ladder_39627770174637084/mfrac.py --step 7``.
-On the cluster, ``STEP=7 sbatch --export=ALL <this folder>/mfrac.slurm``.
+``uv run --no-sync python experiments/2026-11-07_emline_ladder_39627770174637084/mfrac.py --step 4``.
+On the cluster, ``STEP=4 sbatch --export=ALL <this folder>/mfrac.slurm``.
 
 OUTPUT: results/2026-11-07_emline_ladder_39627770174637084/<STEMS[step]>/mfrac.npz with the chain
 index, logmass, mfrac and logmass_surv of each draw.

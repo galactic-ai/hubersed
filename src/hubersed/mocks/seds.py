@@ -32,7 +32,7 @@ from tqdm.auto import tqdm
 
 from hubersed.mocks.priors import Z_RANGE, baseline_params, ubersed_params
 from hubersed.sps.config import SampledColumnModel, library_sigma_floor
-from hubersed.sps.line_columns import BROAD_EW, build_columns
+from hubersed.sps.line_columns import build_columns
 from hubersed.sps.line_ew_limits import ION_LIMITS
 from hubersed.sps.lsf import DESI_WAV, build_desi_resolution_matrix
 from hubersed.sps.ssp_cache import load_ssp_cache
@@ -142,7 +142,7 @@ def _get_bank(bank_file):
     floor = library_sigma_floor(sps, *REST_WINDOW)
     names = HyperSpecModel(ubersed_params(Z_RANGE[0], floor)).emline_info["name"]
     limits = json.loads(ION_LIMITS.read_text())
-    columns = [c for c in build_columns(names, limits) if c.name in BROAD_EW]
+    columns = build_columns(names, limits)
     return (floor, *_load_bank(bank_file), columns)
 
 

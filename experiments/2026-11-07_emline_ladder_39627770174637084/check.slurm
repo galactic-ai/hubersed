@@ -3,27 +3,27 @@
 # the commit room, Cue built after the fork in the parent and in each worker, lnL parent == workers,
 # call time, one pocoMC batch over the whole pool and the commit room after it.
 # Submit from the repository root:
-#   STEP=<3|4|5> sbatch --export=ALL experiments/2026-11-07_emline_ladder_39627770174637084/check.slurm
-#SBATCH -J step5check
+#   STEP=<3|4> sbatch --export=ALL experiments/2026-11-07_emline_ladder_39627770174637084/check.slurm
+#SBATCH -J ladcheck
 #SBATCH -p skx-dev
 #SBATCH -N 1
 #SBATCH -n 1
 #SBATCH -t 01:30:00
 #SBATCH -A TG-PHY240056
-#SBATCH -o /scratch/11006/nikhilgaruda/logs/step5check_%j.log
+#SBATCH -o /scratch/11006/nikhilgaruda/logs/ladcheck_%j.log
 
 REPO=/work/11006/nikhilgaruda/ls6/research/hubersed
 EXP=experiments/2026-11-07_emline_ladder_39627770174637084
 PY=/work2/11006/nikhilgaruda/stampede3/venvs/hubersed/bin/python
 FSPS=/work/11006/nikhilgaruda/ls6/research/fsps_builds
-STEP=${STEP:-5}
+STEP=${STEP:-4}
 cd $REPO
 R=/work/11006/nikhilgaruda/ls6/research
 EXTRA=
 case $STEP in  # FSPS build and SPS_HOME of each step, as 2026-11-01_poco_repeats/ladder.slurm
     1) BUILD=miles_ls6; SPS_HOME=/home1/11006/nikhilgaruda/research/fsps_5; EXTRA=--no-free ;;
     2) BUILD=c3k_hr_afe; SPS_HOME=$R/sps_home_hr_afe ;;
-    3 | 4 | 5 | 6 | 7 | 8) BUILD=c3k_er_afe_v3; SPS_HOME=$R/sps_home_er ;;
+    3 | 4) BUILD=c3k_er_afe_v3; SPS_HOME=$R/sps_home_er ;;
     *) echo "unknown STEP $STEP"; exit 1 ;;
 esac
 export SPS_HOME PYTHONPATH=$FSPS/$BUILD/fsps_site:$REPO/experiments/2026-10-15_broadline_free_amplitude:$REPO/experiments/2026-10-31_poco_c3k_er_dark_39633433328091196

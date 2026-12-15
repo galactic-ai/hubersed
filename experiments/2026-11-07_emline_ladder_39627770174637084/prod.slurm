@@ -1,11 +1,11 @@
 #!/bin/bash
-# Ladder step 5 production: fit.py run --mpi on spr, one MPI rank per node, each with a pool forked
+# Ladder production: fit.py run --mpi on spr, one MPI rank per node, each with a pool forked
 # after the SSP build and the speclib free; rank 0 also runs pocoMC. Resumes from the newest state in
 # results/2026-11-07_emline_ladder_39627770174637084/<STEM>/. Python stops TLIM s into the job; an
 # unfinished run then requeues itself, at most 5 times (REQUEUE=0 turns that off).
 # GIB is the commit budget per worker (Cue included). Submit from the repository root:
-#   STEP=<3|4|5> sbatch --export=ALL [--dependency=afterok:<check job>] experiments/2026-11-07_emline_ladder_39627770174637084/prod.slurm
-#SBATCH -J step5prod
+#   STEP=<3|4> sbatch --export=ALL [--dependency=afterok:<check job>] experiments/2026-11-07_emline_ladder_39627770174637084/prod.slurm
+#SBATCH -J ladprod
 #SBATCH -p spr
 #SBATCH -N 8
 #SBATCH --ntasks-per-node=1
@@ -13,14 +13,14 @@
 #SBATCH -A TG-PHY240056
 #SBATCH --requeue
 #SBATCH --open-mode=append
-#SBATCH -o /scratch/11006/nikhilgaruda/logs/step5prod_%j.log
+#SBATCH -o /scratch/11006/nikhilgaruda/logs/ladprod_%j.log
 
 REPO=/work/11006/nikhilgaruda/ls6/research/hubersed
 EXP=experiments/2026-11-07_emline_ladder_39627770174637084
 PY=/work2/11006/nikhilgaruda/stampede3/venvs/hubersed/bin/python
 FSPS=/work/11006/nikhilgaruda/ls6/research/fsps_builds
 GIB=${GIB:-10}
-STEP=${STEP:-5}
+STEP=${STEP:-4}
 TLIM=${TLIM:-13800}  # s, leaves 10 min of the 4 h
 RUN=${SLURM_RESTART_COUNT:-0}
 cd $REPO
@@ -29,7 +29,7 @@ EXTRA=
 case $STEP in  # FSPS build and SPS_HOME of each step, as 2026-11-01_poco_repeats/ladder.slurm
     1) BUILD=miles_ls6; SPS_HOME=/home1/11006/nikhilgaruda/research/fsps_5; EXTRA=--no-free ;;
     2) BUILD=c3k_hr_afe; SPS_HOME=$R/sps_home_hr_afe ;;
-    3 | 4 | 5 | 6 | 7 | 8) BUILD=c3k_er_afe_v3; SPS_HOME=$R/sps_home_er ;;
+    3 | 4) BUILD=c3k_er_afe_v3; SPS_HOME=$R/sps_home_er ;;
     *) echo "unknown STEP $STEP"; exit 1 ;;
 esac
 export SPS_HOME PYTHONPATH=$FSPS/$BUILD/fsps_site:$REPO/experiments/2026-10-15_broadline_free_amplitude:$REPO/experiments/2026-10-31_poco_c3k_er_dark_39633433328091196

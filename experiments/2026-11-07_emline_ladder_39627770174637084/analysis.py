@@ -1,17 +1,16 @@
 """Figures and tables of the emission-line ladder of 39627770174637084.
 
-QUESTION: how do the fit and the posterior change along ladder steps 1-8 (MILES, C3K HR, C3K ER with
-Gaussian LSF, own R, free line columns, recoadd, ratio broad widths)?
-HYPOTHESIS: none fixed. Steps 3, 4 and 5 share pixels and compare by chi2 and log Z.
+QUESTION: how do the fit and the posterior change along ladder steps 1-4 (MILES, C3K HR, C3K ER with
+Gaussian LSF, own R) and refit steps 9-10 (line model, recoadd)?
+HYPOTHESIS: none fixed. Steps 3 and 4 share pixels and compare by chi2 and log Z.
 INPUTS: results/2026-11-07_emline_ladder_39627770174637084/<STEM>/predict.npz (fit.py predict),
 <STEM>.h5 (fit.py run), pmc_final.state and mfrac.npz (mfrac.py).
 SEED: none here (posterior draws in fit.py predict and mfrac.py, seed 0).
 COMMAND: ``SPS_HOME=<fsps> uv run --no-sync python
 experiments/2026-11-07_emline_ladder_39627770174637084/analysis.py``.
-RESULT: max-likelihood chi2 / 5597 px is 8277.7 (step 5), 7418.6 (6), 6791.8 (7), 6383.6 (8).
-log Z 101724.31 +- 0.55 (7), 101805.56 +- 0.28 (8).
-Assumptions: steps 6 and 8 fit the recoadd, so they differ from 5 and 7 in the data too.
-FIGURES: ladder.png, windows.png, ladder_table.txt, step5_line_ew.txt,
+RESULT: pending a rerun without the retired steps 5-8.
+Assumptions: step 10 fits the recoadd, so it differs from step 9 in the data too.
+FIGURES: ladder.png, windows.png, ladder_table.txt,
 corners_case1_{main,all}.pdf and corner_summary.txt (after sfh_derived.py) in
 results/2026-11-07_emline_ladder_39627770174637084/. The figures use the paper numbering: steps 1,
 3, 4 and refit steps 9, 10 (2026-11-25_emline_masked_broad) are paper steps 1-5; step 2 is left out.
@@ -42,19 +41,15 @@ from hubersed.sps.utils import planck18_mass_shift
 
 TID = 39627770174637084
 OUT = PATHS["RESULTS"] / "2026-11-07_emline_ladder_39627770174637084"
-STEPS = {  # step: (stem, label, colour); colours of the 11-01 ladder (steps 5, 6: its unused ones)
+STEPS = {  # step: (stem, label, colour); colours of the 11-01 ladder
     1: ("step1_dr1_miles_zeroed_cue_neff1024", "1 MILES", "#b2182b"),
     2: ("step2_dr1_c3khr_degraded_cue_neff1024", "2 C3K HR (degraded)", "#2166ac"),
     3: ("step3_dr1_median_cue_neff1024", "3 C3K ER, median LSF", "#1b7837"),
     4: ("step4_dr1_rmatrix_cue_neff1024", "4 C3K ER + R matrix", "#762a83"),
-    5: ("step5_dr1_rmatrix_cols_neff1024", "5 C3K ER + R matrix + free lines", "#1b9e77"),
-    6: ("step6_recoadd_rmatrix_cols_neff1024", "6 as 5, recoadd", "#e66101"),
-    7: ("step7_dr1_rmatrix_cols_ratio_neff1024", "7 as 5, ratio widths", "#7570b3"),
-    8: ("step8_recoadd_rmatrix_cols_ratio_neff1024", "8 as 6, ratio widths", "#e7298a"),
 }
 REFIT = PATHS["RESULTS"] / "2026-11-25_emline_masked_broad"
-REFIT_STEPS = {  # step 7's model with masked weak lines and sampled broad EWs (that folder's fit.py)
-    9: ("step9_dr1_masked_broad_neff1024", "9 as 7, masked lines", "#1b9e77"),
+REFIT_STEPS = {  # step 4 plus the line model of 2026-11-25_emline_masked_broad
+    9: ("step9_dr1_masked_broad_neff1024", "9 as 4 + line model", "#1b9e77"),
     10: ("step10_recoadd_masked_broad_neff1024", "10 as 9, recoadd", "#e66101"),
 }
 ALL_STEPS = STEPS | REFIT_STEPS
@@ -76,7 +71,7 @@ def step_dir(s):
 
 
 # line windows of +-VMAX about each line centre (rest vacuum A, $SPS_HOME/data/emlines_info.dat), for
-# the lines every step fits; step 5 masks [OI], [SII] and the auroral lines. [OII] is centred on the
+# the lines every step fits; steps 9-10 mask [OI], [SII] and the auroral lines. [OII] is centred on the
 # midpoint of its doublet
 WINDOWS = {
     r"[O\,\textsc{ii}]\,$\lambda\lambda$3726, 3729": 0.5 * (3727.118 + 3730.1188),
@@ -86,7 +81,7 @@ WINDOWS = {
     r"H$\alpha$": 6564.7229,
     r"[N\,\textsc{ii}]\,$\lambda$6584": 6585.3687,
 }
-VMAX = 500.0  # km/s, the half-width over which step 5 masks the weak lines
+VMAX = 500.0  # km/s, the half-width over which steps 9-10 mask the weak lines
 WINDOW_STEPS = (1, 3, 4, 9)  # paper steps 1-4, all fit to the DR1 coadd
 N_MEDIAN = 9
 
@@ -141,7 +136,7 @@ for s, p in pred.items():
 FS = 16  # every label, tick label and legend entry
 top = max(
     s for s in pred if s >= 3 and s in FIG_STEPS
-)  # newest figure step on 3320-9000 A (8: recoadd)
+)  # newest figure step on 3320-9000 A (10: recoadd)
 p = pred[top]
 rest = p["rest"]
 data = np.where(p["mask"], flam(p["wave"], p["flux"]), np.nan)
@@ -301,17 +296,6 @@ for name in all_names:
     lines.append(f"{name} | " + " | ".join(cells))
 (OUT / "ladder_table.txt").write_text("\n".join(lines) + "\n")
 print("\n".join(lines[: 2 + len(ALL_STEPS)]))
-
-# %% step 5 free-column equivalent widths (truncated-mean amplitudes, Angstrom)
-if 5 in pred:
-    p5 = pred[5]
-    rows = ["column | W max | EW max-likelihood | EW median [16, 84] of 100 draws"]
-    for i, name in enumerate(p5["column_names"]):
-        rows.append(f"{name} | {float(p5['column_wmax'][i]):.1f} | {float(p5['ew_ml'][i]):.3g} | "
-                    f"{float(p5['ew_p50'][i]):.3g} [{float(p5['ew_p16'][i]):.3g}, "
-                    f"{float(p5['ew_p84'][i]):.3g}]")  # fmt: skip
-    (OUT / "step5_line_ew.txt").write_text("\n".join(rows) + "\n")
-    print("\n".join(rows))
 
 # %% corners of steps 1, 4 and refit steps 9, 10 (paper steps 1, 3, 4, 5); 68 and 95% contours, every step
 # overlaid. All quantities use the 1000 draws of mfrac.py, which carry the surviving mass, with t50 and
