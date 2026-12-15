@@ -29,7 +29,7 @@ from prospect.observation import ResolutionMatrixSpectrum, Spectrum
 from prospect.observation.resolution import banded_to_csr
 from tqdm.auto import tqdm
 
-from hubersed.mocks.priors import Z_RANGE, baseline_params, ubersed_params
+from hubersed.mocks.priors import Z_RANGE, baseline_params, population_broad_ew, ubersed_params
 from hubersed.sps.config import library_sigma_floor
 from hubersed.sps.line_columns import build_columns
 from hubersed.sps.lsf import DESI_WAV, build_desi_resolution_matrix
@@ -61,14 +61,16 @@ def _setup_process():
     os.environ.setdefault("XLA_FLAGS", "--xla_force_host_platform_device_count=1")
 
 
-def draw_params(index, seed, z=None, sigma_floor=None):
+def draw_params(index, seed, z=None, sigma_floor=None, pop_ew=False):
     """Return the parameters of mock ``index`` with every free value drawn from its prior.
 
     The generator is seeded with ``[seed, index]``, so each mock gets the same draw whatever the
     number of workers or the order they finish in. It draws z first, then each free parameter in
     name order, then logsfr_ratios from the normal prior the hyperparameters set. A given z
     replaces the drawn one; the draw is still made, so the random stream is the same. The prior is
-    ``baseline_params``, or ``ubersed_params`` with ``sigma_floor`` when that is given.
+    ``baseline_params``, or ``ubersed_params`` with ``sigma_floor`` when that is given. With
+    ``pop_ew`` the broad EWs are then redrawn from ``population_broad_ew`` with a generator seeded
+    ``[seed, index, 2]``, so every other value matches the mock drawn without it.
     """
     rng = np.random.default_rng([seed, index])
     z_drawn = rng.uniform(*Z_RANGE)
@@ -78,6 +80,9 @@ def draw_params(index, seed, z=None, sigma_floor=None):
         p = params[name]
         if p.get("isfree") and name != "logsfr_ratios":
             p["init"] = float(p["prior"].unit_transform(rng.uniform()))
+    if pop_ew:
+        for name, ew in population_broad_ew(np.random.default_rng([seed, index, 2])).items():
+            params[name]["init"] = ew
     params = adjust_stochastic_params(params)
     prior = params["logsfr_ratios"]["prior"]
     params["logsfr_ratios"]["init"] = rng.multivariate_normal(prior.loc, prior.scale)
@@ -156,10 +161,11 @@ def make_obs():
     return obs
 
 
-def one_mock(index, seed, z=None, bank_file=None):
+def one_mock(index, seed, z=None, bank_file=None, pop_ew=False):
     """Return the model of mock ``index`` after its prediction, its DESI-grid flux and bank row.
 
-    A baseline mock takes no bank and gets row -1.
+    A baseline mock takes no bank and gets row -1. ``pop_ew`` goes to ``draw_params`` for an
+    UberSED mock.
     """
     if bank_file is None:
         model = HyperSpecModel(configuration=draw_params(index, seed, z))
@@ -170,7 +176,7 @@ def one_mock(index, seed, z=None, bank_file=None):
         return model, _get_resolution_matrix().dot(preds[0]), -1
 
     floor, res, empty, full_rows, columns = _get_bank(bank_file)
-    model = HyperSpecModel(draw_params(index, seed, z, floor), line_columns=columns)
+    model = HyperSpecModel(draw_params(index, seed, z, floor, pop_ew), line_columns=columns)
     row = int(np.random.default_rng([seed, index, 1]).integers(len(res)))
     rest = DESI_WAV / (1 + float(model.params["zred"][0]))
     obs = ResolutionMatrixSpectrum(
@@ -185,8 +191,8 @@ def one_mock(index, seed, z=None, bank_file=None):
     return model, np.where(empty[row], 0.0, preds[0]), row
 
 
-def _init_worker(seed, z=None, counter=None, bank_file=None):
-    """Set up a forked worker and store the seed, the given redshifts and the bank file in its ``_S``.
+def _init_worker(seed, z=None, counter=None, bank_file=None, pop_ew=False):
+    """Set up a forked worker and store the seed, the given redshifts, the bank file and ``pop_ew``.
 
     Given a shared ``counter``, the worker first pins itself to a core of its own where the platform
     allows it. XLA sizes its thread pools to the cores a process may use, so many unpinned workers on
@@ -200,13 +206,15 @@ def _init_worker(seed, z=None, counter=None, bank_file=None):
         cores = sorted(os.sched_getaffinity(0))
         os.sched_setaffinity(0, {cores[k % len(cores)]})
     _get_sps()
-    _S["seed"], _S["z"], _S["bank_file"] = seed, z, bank_file
+    _S["seed"], _S["z"], _S["bank_file"], _S["pop_ew"] = seed, z, bank_file, pop_ew
 
 
 def mock_info():
     """Return the theta labels and the nebular line wavelengths of the mocks, from mock 0."""
     z = _S["z"]
-    model, _, _ = one_mock(0, _S["seed"], None if z is None else z[0], _S["bank_file"])
+    model, _, _ = one_mock(
+        0, _S["seed"], None if z is None else z[0], _S["bank_file"], _S["pop_ew"]
+    )
     return model.theta_labels(), np.asarray(model._eline_wave, float)
 
 
@@ -230,7 +238,7 @@ def worker_block(start, stop):
     """
     z = _S["z"]
     mocks = [
-        one_mock(i, _S["seed"], None if z is None else z[i], _S["bank_file"])
+        one_mock(i, _S["seed"], None if z is None else z[i], _S["bank_file"], _S["pop_ew"])
         for i in range(start, stop)
     ]
     flux = np.array([spec for _, spec, _ in mocks], dtype=np.float32)
@@ -242,7 +250,15 @@ def worker_block(start, stop):
 
 
 def write_mock_seds(
-    out_file, n, seed, workers=8, chunk_size=500, z=None, bank_file=None, ssp_cache=None
+    out_file,
+    n,
+    seed,
+    workers=8,
+    chunk_size=500,
+    z=None,
+    bank_file=None,
+    ssp_cache=None,
+    pop_ew=False,
 ):
     """Compute every mock in worker processes and write the h5 file.
 
@@ -267,6 +283,8 @@ def write_mock_seds(
         File of every saved SSP slot from ``hubersed.sps.ssp_cache.save_ssp_cache`` for this FSPS
         build. Given, it is loaded once and the spectral library is released before the workers are
         forked; otherwise each worker builds its slots on first use.
+    pop_ew : bool, optional
+        Draw the broad EWs of UberSED mocks from ``population_broad_ew``. Needs ``bank_file``.
 
     Returns
     -------
@@ -275,6 +293,8 @@ def write_mock_seds(
     """
     if z is not None and len(z) != n:
         raise ValueError(f"z has {len(z)} values for {n} mocks")
+    if pop_ew and bank_file is None:
+        raise ValueError("pop_ew is for UberSED mocks and needs bank_file")
     _setup_process()
     sp = _ssp_population()
     if ssp_cache is not None:
@@ -289,7 +309,7 @@ def write_mock_seds(
     blocks = [(s, min(s + chunk_size, n)) for s in range(0, n, chunk_size)]
     ctx = mp.get_context("fork")
     with ProcessPoolExecutor(
-        workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0), bank_file)
+        workers, ctx, _init_worker, (seed, z, ctx.Value("i", 0), bank_file, pop_ew)
     ) as ex:
         # The first submit forks every worker, before the executor, tqdm or h5py add a thread.
         info = ex.submit(mock_info)
@@ -309,7 +329,9 @@ def write_mock_seds(
                 "priors/line_lum", (n, line_wave.size), np.float32, compression="gzip"
             )
             if bank_file is not None:
-                hf.attrs.update(prior="ubersed", bank_file=str(bank_file))
+                hf.attrs.update(
+                    prior="ubersed_pop" if pop_ew else "ubersed", bank_file=str(bank_file)
+                )
                 hf.attrs["bank_md5"] = hashlib.md5(Path(bank_file).read_bytes()).hexdigest()
                 rows = hf.create_dataset("priors/bank_row", (n,), np.int32)
             for fut in as_completed(futures):

@@ -114,3 +114,45 @@ def set_free(t, free):
         median = float(prior.unit_transform(0.5))
         t[name] = {**t.get(name, {"N": 1}), "isfree": True, "prior": prior, "init": median}
     return t
+
+
+# Population prior of the broad EWs, for mocks only, from experiments/2026-12-14_ubersed_pop_ew/pi.py:
+# the DESI share with a broad Balmer component, the shares with an [OIII] outflow only, an [NII]
+# outflow only and both, and the 1st percentile of the detected rest EWs in Angstrom.
+POP_PI_H = 0.0010
+POP_PI_FORB = (0.0052, 0.0101, 0.0026)
+POP_FLOOR = {"ew_broad_h": 3.25, "ew_broad_oii": 1.49, "ew_broad_oiii": 1.49, "ew_broad_nii": 1.95}
+POP_OFF = (0.01, 0.1)  # Angstrom, below detection
+
+
+def population_broad_ew(rng):
+    """Return the four broad EWs of one mock, drawn from the population prior.
+
+    An EW whose component is off is LogUniform over ``POP_OFF``; one that is on is LogUniform from
+    its ``POP_FLOOR`` to its upper limit in ``ION_LIMITS``. Broad H is on with probability
+    ``POP_PI_H``. One draw sets the forbidden columns: [OIII] only, [NII] only or both, with the
+    ``POP_PI_FORB`` shares, or neither. [OII] is on when [OIII] is.
+
+    Parameters
+    ----------
+    rng : numpy.random.Generator
+        Generator of this mock's draw.
+
+    Returns
+    -------
+    dict
+        Rest EW in Angstrom per broad EW parameter.
+    """
+    limits = json.loads(ION_LIMITS.read_text())
+    k = rng.choice(4, p=[1 - sum(POP_PI_FORB), *POP_PI_FORB])
+    on = {
+        "ew_broad_h": rng.uniform() < POP_PI_H,
+        "ew_broad_oii": k in (1, 3),
+        "ew_broad_oiii": k in (1, 3),
+        "ew_broad_nii": k in (2, 3),
+    }
+    ew = {}
+    for column, p in BROAD_EW.items():
+        lo, hi = (POP_FLOOR[p], limits[column]) if on[p] else POP_OFF
+        ew[p] = float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+    return ew

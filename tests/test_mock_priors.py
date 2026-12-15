@@ -101,3 +101,33 @@ def test_draws_repeat_per_mock_and_respect_bounds():
             assert p["init"] == b[name]["init"]
             lo, hi = p["prior"].range
             assert lo <= p["init"] <= hi, name
+
+
+def test_population_broad_ew_shares_and_bounds():
+    """The population draw turns each component on at its DESI share and keeps every EW in range."""
+    from hubersed.mocks.priors import POP_FLOOR, POP_OFF, POP_PI_FORB, POP_PI_H, population_broad_ew
+
+    rng = np.random.default_rng(0)
+    draws = [population_broad_ew(rng) for _ in range(200_000)]
+    ew = {p: np.array([d[p] for d in draws]) for p in POP_FLOOR}
+    on = {p: e >= POP_FLOOR[p] for p, e in ew.items()}
+    assert np.array_equal(on["ew_broad_oii"], on["ew_broad_oiii"])
+    o, n = on["ew_broad_oiii"], on["ew_broad_nii"]
+    shares = ((o & ~n).mean(), (n & ~o).mean(), (o & n).mean())
+    assert shares == pytest.approx(POP_PI_FORB, abs=6e-4)
+    assert on["ew_broad_h"].mean() == pytest.approx(POP_PI_H, abs=3e-4)
+    for p, e in ew.items():
+        assert np.all((e >= POP_OFF[0]) & ((e <= POP_OFF[1]) | on[p])), p
+
+
+def test_pop_ew_changes_only_the_broad_ews():
+    """With pop_ew a mock keeps every drawn value but its broad EWs, which come from the population."""
+    from hubersed.mocks.priors import POP_FLOOR
+    from hubersed.mocks.seds import draw_params
+
+    a = draw_params(5, seed=1, sigma_floor=20.0)
+    b = draw_params(5, seed=1, sigma_floor=20.0, pop_ew=True)
+    for name, p in a.items():
+        if p.get("isfree") and name not in POP_FLOOR:
+            assert np.array_equal(p["init"], b[name]["init"]), name
+    assert all(a[p]["init"] != b[p]["init"] for p in POP_FLOOR)
