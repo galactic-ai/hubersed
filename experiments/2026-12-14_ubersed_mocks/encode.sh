@@ -4,6 +4,8 @@
 # Run from the repository root on a GPU node of your own, after noise.sh, one SET per GPU:
 # SET=<train|cal|desi> CUDA_VISIBLE_DEVICES=<0|1|2> bash experiments/2026-12-14_ubersed_mocks/encode.sh
 set -euo pipefail
+# the Arrow cache of each dataset (about its size) goes to scratch, not the home quota on NFS
+export HF_DATASETS_CACHE=$SCRATCH/hf_datasets_cache
 PY=.venv/bin/python
 case ${SET:?set SET to train, cal or desi} in
     train | cal) DATA=$SCRATCH/ubersed_mocks/${SET}_noisy NAME=prospector_noise_spec_ubersed ;;
