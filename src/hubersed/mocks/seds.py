@@ -3,7 +3,7 @@
 Each mock draws its parameters from ``hubersed.mocks.priors.baseline_params`` or ``ubersed_params``
 with its own generator, seeded with ``[seed, index]``. A baseline mock takes the median DESI
 resolution matrix. An UberSED mock takes the DR1 coadd R of a bank row drawn with the generator
-seeded ``[seed, index, 1]``, the broad line columns of ``SampledColumnModel`` and the C3K ER
+seeded ``[seed, index, 1]``, the broad line columns of ``build_columns`` and the C3K ER
 library; its flux is zero where the borrowed target had no data. The h5 holds the fluxes in maggies
 on the DESI grid, theta with its labels, the redshifts, the nebular line luminosities and, for
 UberSED, the bank rows. ``write_mock_seds`` sets up FSPS once and, given a file of saved SSP slots
@@ -13,7 +13,6 @@ line entry point is ``scripts/make_model_seds.py``.
 """
 
 import hashlib
-import json
 import multiprocessing as mp
 import os
 import warnings
@@ -31,9 +30,8 @@ from prospect.observation.resolution import banded_to_csr
 from tqdm.auto import tqdm
 
 from hubersed.mocks.priors import Z_RANGE, baseline_params, ubersed_params
-from hubersed.sps.config import SampledColumnModel, library_sigma_floor
+from hubersed.sps.config import library_sigma_floor
 from hubersed.sps.line_columns import build_columns
-from hubersed.sps.line_ew_limits import ION_LIMITS
 from hubersed.sps.lsf import DESI_WAV, build_desi_resolution_matrix
 from hubersed.sps.ssp_cache import load_ssp_cache
 
@@ -141,8 +139,7 @@ def _get_bank(bank_file):
 
     floor = library_sigma_floor(sps, *REST_WINDOW)
     names = HyperSpecModel(ubersed_params(Z_RANGE[0], floor)).emline_info["name"]
-    limits = json.loads(ION_LIMITS.read_text())
-    columns = build_columns(names, limits)
+    columns = build_columns(names)
     return (floor, *_load_bank(bank_file), columns)
 
 
@@ -173,7 +170,7 @@ def one_mock(index, seed, z=None, bank_file=None):
         return model, _get_resolution_matrix().dot(preds[0]), -1
 
     floor, res, empty, full_rows, columns = _get_bank(bank_file)
-    model = SampledColumnModel(draw_params(index, seed, z, floor), line_columns=columns)
+    model = HyperSpecModel(draw_params(index, seed, z, floor), line_columns=columns)
     row = int(np.random.default_rng([seed, index, 1]).integers(len(res)))
     rest = DESI_WAV / (1 + float(model.params["zred"][0]))
     obs = ResolutionMatrixSpectrum(

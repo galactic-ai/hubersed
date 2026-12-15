@@ -27,20 +27,17 @@ def _names():
 @pytest.mark.fsps
 def test_build_columns():
     """Four broad columns add to Cue with their own widths and the broad offset."""
-    from hubersed.sps.line_columns import build_columns
+    from hubersed.sps.line_columns import BROAD_EW, build_columns
 
-    broad = ["H broad", "[OII] broad", "[OIII] broad", "[NII] broad"]
-    limits = {k: float(i + 1) for i, k in enumerate(broad)}
-    cols = build_columns(_names(), limits)
-    assert [c.name for c in cols] == broad
-    assert not any(c.replace for c in cols)
+    cols = build_columns(_names())
+    assert [c.name for c in cols] == list(BROAD_EW)
+    assert [c.ew for c in cols] == list(BROAD_EW.values())
     assert cols[0].sigma == "eline_sigma_broad" and cols[0].lines == (
         "Ba-beta 4861",
         "Ba-alpha 6563",
     )
     assert {c.sigma for c in cols[1:]} == {"eline_sigma_broad_forb"}
     assert {c.velocity for c in cols} == {"eline_vbroad"}
-    assert [c.ew_max for c in cols] == [limits[c.name] for c in cols]
 
 
 @pytest.mark.fsps

@@ -367,8 +367,8 @@ dependencies = [
 
 [[package]]
 name = "astro-prospector"
-version = "2.0a2.dev154+gc421c6a2f"
-source = { git = "https://github.com/galactic-ai/prospector?rev=feature%2Fcue-on-v2#c421c6a2f7562f4dcc88ce2ce3de0e56d08fd53b" }
+version = "2.0a2.dev155+gbafcf064a"
+source = { git = "https://github.com/galactic-ai/prospector?rev=feature%2Fcue-on-v2#bafcf064a37099db09b38058f92e7f24bfb6dd12" }
 dependencies = [
     { name = "astro-sedpy" },
     { name = "astropy" },

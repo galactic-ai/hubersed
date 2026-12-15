@@ -123,19 +123,17 @@ def add_line_params(params):
     return params
 
 
-def build_columns(names, limits):
+def build_columns(names):
     """Return the broad line columns of ``IONS``.
 
     The columns add to Cue, with width ``eline_sigma_broad`` (H) or ``eline_sigma_broad_forb``
-    (forbidden) and offset ``eline_vbroad``. Lines in a column keep Cue's ratios.
+    (forbidden), offset ``eline_vbroad`` and flux from their rest-frame EW parameter in
+    ``BROAD_EW``. Lines in a column keep Cue's ratios.
 
     Parameters
     ----------
     names : array_like of str
         Line names of the model, as in the Cue line list.
-    limits : dict
-        Upper bound W of each column's rest-frame EW prior, keyed by "<ion> broad", as in
-        ``hubersed.sps.line_ew_limits.ION_LIMITS``.
 
     Returns
     -------
@@ -151,7 +149,7 @@ def build_columns(names, limits):
         width = "eline_sigma_broad" if spec["broad"] == "balmer" else "eline_sigma_broad_forb"
         name = f"{ion} broad"
         lines = tuple(names[index[ion]])
-        columns.append(LineColumn(name, lines, float(limits[name]), width, "eline_vbroad", False))
+        columns.append(LineColumn(name, lines, BROAD_EW[name], width, "eline_vbroad"))
     return columns
 
 

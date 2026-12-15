@@ -100,7 +100,7 @@ def broad_fluxes(model, obs, ew_names):
     """Return the broad flux per Cue line, per column and the broad spectrum, as the fit builds them.
 
     The column templates come from the model's _column_templates and the column fluxes from the
-    formula of SampledColumnModel._marginalise_columns.
+    formula of SpecModel._column_spectrum in the prospect fork.
     """
     rprime, fine, _ = obs.resampled()
     a = 1 + float(np.atleast_1d(model._zred)[0])
@@ -253,7 +253,7 @@ ASSUMPTIONS = (
     "(rmatrix_check.txt), and lines of different width could pass R' differently.",
     "Broad lines keep Cue's ratios inside each ion, so f_b is one number per ion and ratios "
     "within an ion do not change. [NeIII], [SII], [SIII] and [ArIII] have no broad part.",
-    "Broad fluxes use SampledColumnModel's rule, EW times (1 + z) times the continuum after R' "
+    "Broad fluxes use the fork's column rule, EW times (1 + z) times the continuum after R' "
     "at the strongest line. The check above compares the rebuilt broad spectrum with the model.",
     "(d) uses straight-line continua, which leave stellar Balmer absorption in the H fluxes, "
     "finite windows and only fitted pixels, so it is not the same quantity as (a)-(c).",

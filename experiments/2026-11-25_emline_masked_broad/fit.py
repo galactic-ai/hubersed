@@ -37,7 +37,6 @@ from hubersed.io import desi as desi_io
 from hubersed.io.desi import load_resolution_npz, load_spectrum
 from hubersed.paths import PATHS
 from hubersed.sps.config import (
-    SampledColumnModel,
     build_continuum_model,
     build_full_cue_model,
     library_sigma_floor,
@@ -170,6 +169,7 @@ def build_library_step(step):
 def build(step=9):
     """Return ([observation], model, cue) of ``step``, the likelihood builder of fit_model."""
     from prospect.models.priors import TopHat
+    from prospect.models.sedmodel import HyperSpecModel
     from prospect.observation import ResolutionMatrixSpectrum
 
     cue = build_cue_sps()
@@ -180,12 +180,11 @@ def build(step=9):
     for col, name in BROAD_EW.items():
         params[name] = dict(N=1, isfree=True, init=0.1 * limits[col], units="rest-frame EW, A",
                             prior=TopHat(mini=0.0, maxi=limits[col]))  # fmt: skip
-    info = SampledColumnModel(params).emline_info
+    info = HyperSpecModel(params).emline_info
     names = np.char.strip(info["name"].astype(str))
     assert np.isin(MASK_LINES, names).all(), "a masked line is not in the model's line list"
     good = good & ~line_mask(WAVE_OBS, z, info["wave"][np.isin(names, MASK_LINES)])
-    columns = build_columns(names, limits)
-    model = SampledColumnModel(params, line_columns=columns)
+    model = HyperSpecModel(params, line_columns=build_columns(names))
     obs = ResolutionMatrixSpectrum(
         wavelength=r["wave"], resolution_matrix=r["res"], flux=np.where(good, flux, 0.0),
         uncertainty=np.where(good, unc, np.inf), mask=good,
@@ -208,7 +207,7 @@ def check(pool, step):
         f"n_pix {int(obs.mask.sum())}; sigma_smooth prior {model.config_dict['sigma_smooth']['prior']}"
     )
     columns = getattr(model, "line_columns", None) or []
-    print("columns: " + ", ".join(f"{c.name} (W {c.ew_max:.1f})" for c in columns))
+    print("columns: " + ", ".join(f"{c.name} ({c.ew})" for c in columns))
     if hasattr(fsps.fsps, "_ssp_cache_key"):
         same = fsps.fsps._ssp_cache_inputs(cue.ssp.params) == fsps.fsps._ssp_cache_key
         print(f"Cue SSP inputs match the prebuilt SSPs: {same}")
@@ -264,26 +263,11 @@ _PREDICT = {}
 
 
 def predict_one(theta, step):
-    """Return the model spectrum at ``theta`` and, for step 5, the free-column EWs in Angstrom."""
-    from prospect.models import line_marginalisation as lm
-
+    """Return the model spectrum at ``theta``."""
     if step not in _PREDICT:
         _PREDICT[step] = build(step)
     observations, model, cue = _PREDICT[step]
-    spec = model.predict(theta, observations, sps=cue)[0][0]
-    if step < 5:
-        return np.asarray(spec), None
-    ew = np.full(len(model.line_columns), np.nan)
-    res, used = model._line_marginal, model._line_column_index
-    if res is not None and len(used):
-        upper = model._line_column_upper
-        amp = lm.truncated_mean(res.amplitude, res.covariance, upper, res.blocks)
-        fitted = np.zeros(len(used), bool)
-        for blk in res.blocks:
-            fitted[blk] = True
-        w = np.array([model.line_columns[j].ew_max for j in used])
-        ew[np.asarray(used)[fitted]] = (amp * w / upper)[fitted]
-    return np.asarray(spec), ew
+    return np.asarray(model.predict(theta, observations, sps=cue)[0][0])
 
 
 def predict(pool, step):
@@ -300,7 +284,7 @@ def predict(pool, step):
     out = pool.map(partial(predict_one, step=step), thetas)
     observations, model, _ = build(step)
     obs = observations[0]
-    spec = np.array([o[0] for o in out])
+    spec = np.array(out)
     flux, unc, mask = np.asarray(obs.flux), np.asarray(obs.uncertainty), np.asarray(obs.mask, bool)
     save = dict(
         wave=np.asarray(obs.wavelength), flux=flux, unc=unc, mask=mask, labels=model.theta_labels(),
@@ -311,14 +295,6 @@ def predict(pool, step):
         chi2_ml=float(np.nansum(np.where(mask, ((flux - spec[0]) / unc) ** 2, np.nan))),
         n_pix=int(mask.sum()),
     )  # fmt: skip
-    if step >= 5:
-        ew = np.array([o[1] for o in out])
-        save.update(
-            column_names=[c.name for c in model.line_columns],
-            column_wmax=[c.ew_max for c in model.line_columns],
-            ew_ml=ew[0], ew_p16=np.nanpercentile(ew[1:], 16, axis=0),
-            ew_p50=np.nanpercentile(ew[1:], 50, axis=0), ew_p84=np.nanpercentile(ew[1:], 84, axis=0),
-        )  # fmt: skip
     np.savez(folder / "predict.npz", **save)
     print(
         f"step {step}: chi2_ml {save['chi2_ml']:.1f} on {save['n_pix']} pixels, wrote predict.npz"
