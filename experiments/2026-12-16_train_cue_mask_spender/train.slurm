@@ -4,29 +4,26 @@
 #SBATCH -N 1
 #SBATCH -n 1
 #SBATCH -t 48:00:00
-#SBATCH -o %x_%j.out
-# Train one spender with the Cue lines masked in the loss, on the 3 GPUs of one node, batch 256 per GPU.
-# Flags as the June runs (-a -s -c -zmax 0.6) plus -q; the continuum encoder also gets -e.
-# KIND=full writes spender_asc_run_cue_<N>latent_zmax.pt, KIND=cont spender_desi_cont_cue_<N>latent_zmax.pt.
-# Needs spender/data/cue_emlines_info.dat in SPENDER_DIR. DATADIR is desi_sv3_bright_v1.
-# Usage: sbatch -A <account> -J <name> --export=ALL,KIND=<full|cont>,N=<10|15>,SPENDER_DIR=..,VENV=..,DATADIR=.. train.slurm
-# MAX_MINUTES > 0 stops training after that many minutes and exits 0, for a timing run.
+#SBATCH --array=0-3
+#SBATCH -o %x_%A_%a.out
+# Train the four Cue-mask spenders, one per array task, on the 3 GPUs of one node.
+# Usage: sbatch -A <account> --export=ALL,SPENDER_DIR=..,VENV=..,DATADIR=.. train.slurm
 set -euo pipefail
-: "${KIND:?}" "${N:?}" "${SPENDER_DIR:?}" "${VENV:?}" "${DATADIR:?}"
-case $KIND in
-    full) OUT=spender_asc_run_cue_${N}latent_zmax.pt MASKS="-q" ;;
-    cont) OUT=spender_desi_cont_cue_${N}latent_zmax.pt MASKS="-q -e" ;;
-    *) echo "KIND must be full or cont" >&2; exit 1 ;;
+case $SLURM_ARRAY_TASK_ID in
+    0) OUT=spender_asc_run_cue_10latent_zmax.pt FLAGS="-n 10 -q" ;;
+    1) OUT=spender_asc_run_cue_15latent_zmax.pt FLAGS="-n 15 -q" ;;
+    2) OUT=spender_desi_cont_cue_10latent_zmax.pt FLAGS="-n 10 -q -e" ;;
+    3) OUT=spender_desi_cont_cue_15latent_zmax.pt FLAGS="-n 15 -q -e" ;;
 esac
-MAX_MINUTES="${MAX_MINUTES:-0}"
+MAX_MINUTES="${MAX_MINUTES:-0}"  # > 0 stops after that many minutes, for a timing run
 source "$VENV/bin/activate"
-python -c "import datasets" 2> /dev/null || pip install "datasets>=4.0" pyarrow
 cd "$SPENDER_DIR"
 git log --oneline -1
 nvidia-smi -L
+echo "task $SLURM_ARRAY_TASK_ID: $OUT $FLAGS"
 rc=0
 timeout "${MAX_MINUTES}m" accelerate launch --multi_gpu --num_processes 3 train/train_DESI.py \
-    "$DATADIR" "$OUT" -n "$N" -a -s -c -zmax 0.6 $MASKS -b 256 -v || rc=$?
+    "$DATADIR" "$OUT" $FLAGS -a -s -c -zmax 0.6 -b 256 -v || rc=$?
 if [ "$rc" -eq 124 ]; then
     echo "stopped after $MAX_MINUTES minutes"
     rc=0
