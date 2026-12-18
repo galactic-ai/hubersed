@@ -27,14 +27,14 @@ import dill
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
-from matplotlib.patches import Circle, Patch
+from matplotlib.patches import Patch
 from prospect.io.read_results import results_from
-from scipy.signal import medfilt
 
 from hubersed.conversion import to_flambda
 from hubersed.io.desi import load_spectrum
 from hubersed.paths import PATHS
 from hubersed.plotting.sfh import LOOKBACK_LABEL, plot_ssfr
+from hubersed.plotting.spectra import EMISSION_LINES, LADDER_COLOURS, add_cutout, ladder_figure
 from hubersed.plotting.style import use_apj_style
 from hubersed.sps.config import build_continuum_model, build_full_cue_model
 from hubersed.sps.utils import planck18_mass_shift
@@ -57,11 +57,11 @@ ALL_STEPS = STEPS | REFIT_STEPS
 # (the paper drops the degraded C3K HR step 2); the tables keep all steps. Colours are the
 # colour-blind-safe Okabe-Ito set, chosen so that no two similar colours share a panel.
 FIG_STEPS = {
-    1: (STEPS[1][0], "1 MILES", "#D55E00"),
-    3: (STEPS[3][0], "2 C3K ER, median LSF", "#56B4E9"),
-    4: (STEPS[4][0], "3 C3K ER + R matrix", "#CC79A7"),
-    9: (REFIT_STEPS[9][0], "4 C3K ER + R matrix + line model", "#009E73"),
-    10: (REFIT_STEPS[10][0], "5 as 4, recoadd", "#0072B2"),
+    1: (STEPS[1][0], "1 MILES", LADDER_COLOURS[0]),
+    3: (STEPS[3][0], "2 C3K ER, median LSF", LADDER_COLOURS[1]),
+    4: (STEPS[4][0], "3 C3K ER + R matrix", LADDER_COLOURS[2]),
+    9: (REFIT_STEPS[9][0], "4 C3K ER + R matrix + line model", LADDER_COLOURS[3]),
+    10: (REFIT_STEPS[10][0], "5 as 4, recoadd", LADDER_COLOURS[4]),
 }
 
 
@@ -83,7 +83,6 @@ WINDOWS = {
 }
 VMAX = 500.0  # km/s, the half-width over which steps 9-10 mask the weak lines
 WINDOW_STEPS = (1, 3, 4, 9)  # paper steps 1-4, all fit to the DR1 coadd
-N_MEDIAN = 9
 
 
 def load_module(name, path):
@@ -133,75 +132,18 @@ for s, p in pred.items():
     p["chi"] = np.where(p["mask"], p["chi_ml"], np.nan)
 
 # %% model ladder, as 2026-11-01_poco_repeats/ladder_plot.py
-FS = 16  # every label, tick label and legend entry
-top = max(
-    s for s in pred if s >= 3 and s in FIG_STEPS
-)  # newest figure step on 3320-9000 A (10: recoadd)
-p = pred[top]
-rest = p["rest"]
-data = np.where(p["mask"], flam(p["wave"], p["flux"]), np.nan)
-med = np.full(data.size, np.nan)
-med[p["mask"]] = medfilt(data[p["mask"]], N_MEDIAN)
-shown = [s for s in pred if s in FIG_STEPS]
-lo = min(pred[s]["rest"][pred[s]["mask"]].min() for s in shown)
-hi = max(pred[s]["rest"][pred[s]["mask"]].max() for s in shown)
-fig, ax = plt.subplots(1 + len(FIG_STEPS), 1, figsize=(14, 4 + 1.6 * len(FIG_STEPS)), sharex=True,
-                       gridspec_kw={"height_ratios": [3] + [1] * len(FIG_STEPS), "hspace": 0.06})  # fmt: skip
-ax[0].plot(rest, data, color="0.6", lw=0.6, label="DESI Spectrum")
-ax[0].plot(rest, med, color="k", lw=0.5, label="Median Filter")
-ax[0].plot(rest, np.where(p["mask"], flam(p["wave"], p["spec_ml"]), np.nan), color=FIG_STEPS[top][2],
-           lw=0.9, label="Model Fit")  # fmt: skip
-ax[0].set_ylim(0, np.nanpercentile(data, 99.5))  # strongest lines run off the top
-ax[0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ erg s$^{-1}$ cm$^{-2}$ $\AA^{-1}$]", fontsize=FS)
-ax[0].legend(frameon=False, fontsize=FS, loc="lower center", bbox_to_anchor=(0.5, 1.27), ncol=3)
-for a, (s, (_, label, colour)) in zip(ax[1:], FIG_STEPS.items(), strict=True):
-    if s in pred:
-        a.plot(pred[s]["rest"], pred[s]["chi"], color=colour, lw=0.5)
-        g = np.isfinite(pred[s]["chi"])
-        print(f"{label:36s} chi2 {np.sum(pred[s]['chi'][g] ** 2):8.1f} on {g.sum()} px, "
-              f"chi2/N {np.mean(pred[s]['chi'][g] ** 2):.3f}")  # fmt: skip
-    else:
-        label = f"{label} (not run yet)"
-    for h in (-2, 2):
-        a.axhline(h, color="0.3", ls="--", lw=1)
-    a.axhline(0, color="0.3", lw=0.6)
-    a.set_ylim(-5, 5)
-    a.set_yticks([-4, -2, 0, 2, 4])
-    a.set_ylabel(r"$\chi$", fontsize=FS)
-    a.text(0.01, 0.93, label, transform=a.transAxes, ha="left", va="top", fontsize=FS,
-           bbox=dict(facecolor="white", edgecolor=colour, boxstyle="round,pad=0.25"))  # fmt: skip
-ax[-1].set_xlim(lo, hi)
-# Emission lines: a short blue tick at the top of the spectrum panel per line (vacuum rest
-# wavelengths, as the axis), and one label above the axes per group of close lines.
-EMLINES = {  # label: (label position, tick wavelengths)
-    "[OII]": (3728.5, (3727.09, 3729.88)),
-    "[NeIII]": (3869.86, (3869.86,)),
-    r"H$\delta$": (4102.89, (4102.89,)),
-    r"H$\gamma$": (4341.69, (4341.69, 4364.44)),
-    r"H$\beta$": (4862.68, (4862.68,)),
-    "[OIII]": (4984.3, (4960.30, 5008.24)),
-    "HeI": (5877.25, (5877.25,)),
-    "[OI]": (6302.05, (6302.05,)),
-    r"H$\alpha$+[NII]": (6564.61, (6549.86, 6564.61, 6585.27)),
-    "[SII]": (6725.5, (6718.29, 6732.67)),
-    "[ArIII]": (7137.77, (7137.77,)),
-    "[OII]7325": (7327.1, (7321.94, 7332.21)),
-}
-for name, (mid, waves) in EMLINES.items():
-    for w in waves:
-        ax[0].axvline(w, ymin=0.96, ymax=1.0, color="k", lw=1.2)
-    if lo < mid < hi:
-        ax[0].text(mid, 1.01, name, transform=ax[0].get_xaxis_transform(), rotation=90, fontsize=FS,
-                   ha="center", va="bottom", color="k")  # fmt: skip
-ins = ax[0].inset_axes([0.885, 0.64, 0.11, 0.34])
-img = ladder.cutout(TID)
-ins.imshow(img, origin="upper")
-c = ((img.width - 1) / 2, (img.height - 1) / 2)
-ins.add_patch(Circle(c, 0.5 * ladder.FIBRE_DIAM / ladder.PIXSCALE, fill=False, ec="lime", lw=1.0))
-ins.set_axis_off()
-ax[-1].set_xlabel(r"rest wavelength [$\AA$]", fontsize=FS)
-for a in ax:
-    a.tick_params(labelsize=FS)
+steps = []
+for s, (_, label, colour) in FIG_STEPS.items():
+    if s not in pred:
+        print(f"{label:36s} not run yet")
+        continue
+    p = pred[s]
+    print(f"{label:36s} chi2 {float(p['chi2_ml']):8.1f} on {int(p['n_pix'])} px")
+    step = {k: p[k] for k in ("wave", "flux", "unc", "mask")}
+    steps.append(step | {"z": z, "model": p["spec_ml"], "color": colour, "label": label})
+fig, ax = ladder_figure(steps, EMISSION_LINES)
+ax[0].set_ylim(0, np.nanpercentile(ax[0].lines[0].get_ydata(), 99.5))  # strongest lines run off
+add_cutout(ax[0], ladder.cutout(TID), rect=(0.885, 0.64, 0.11, 0.34))
 fig.savefig(OUT / "ladder.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
 

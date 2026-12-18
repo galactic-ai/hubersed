@@ -2,11 +2,46 @@
 
 from __future__ import annotations
 
+import astropy.units as u
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.patches import Circle
+from scipy.signal import medfilt
+
+from hubersed.conversion import to_flambda
 
 DESI_FLUX_LABEL = r"$f_\lambda\ [10^{-17}\,\mathrm{erg\,s^{-1}\,cm^{-2}\,\AA^{-1}}]$"
 REST_WAVE_LABEL = r"rest wavelength [$\mathrm{\AA}$]"
+
+LADDER_COLOURS = ("#D55E00", "#56B4E9", "#CC79A7", "#009E73", "#0072B2")
+
+# Rest vacuum wavelengths in Angstrom, one label per group of close lines
+EMISSION_LINES = {
+    "[OII]": (3727.09, 3729.88),
+    "[NeIII]": (3869.86,),
+    r"H$\delta$": (4102.89,),
+    r"H$\gamma$": (4341.69,),
+    "": (4364.44,),  # [OIII]4363, too close to label
+    r"H$\beta$": (4862.68,),
+    "[OIII]": (4960.30, 5008.24),
+    "HeI": (5877.25,),
+    "[OI]": (6302.05,),
+    r"H$\alpha$+[NII]": (6549.86, 6564.61, 6585.27),
+    "[SII]": (6718.29, 6732.67),
+    "[ArIII]": (7137.77,),
+    "[OII]7325": (7321.94, 7332.21),
+}
+# The features marked most often on spectra of quiescent galaxies
+ABSORPTION_LINES = {
+    "Ca II\nH+K": (3934.81, 3969.62),
+    r"H$\delta$": (4102.89,),
+    r"H$\gamma$": (4341.68,),
+    r"H$\beta$": (4862.68,),
+    "Mg b": (5176.44,),
+    "Fe5270\n5335": (5267.12, 5333.61),
+    "Na D": (5891.58, 5897.55),
+    r"H$\alpha$": (6564.61,),
+}
 
 
 def _rest(wave, z):
@@ -233,24 +268,129 @@ def spectrum_figure(
     return fig, axes
 
 
-if __name__ == "__main__":  # synthetic smoke demo
-    from scipy.signal import medfilt as _mf
+def mark_lines(ax, lines, fontsize=16):
+    """Mark spectral lines with ticks at the top of the axes and one label above each group.
 
-    rng = np.random.default_rng(0)
-    w = np.linspace(3600, 9800, 2000)
-    model = 10 * np.exp(-(((w - 5000) / 1500) ** 2)) + 2
-    data = model + rng.normal(0, 0.4, w.size)
-    unc = np.full_like(w, 0.4)
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes with rest wavelength in Angstrom on x and its final x limits.
+    lines : dict
+        Rest wavelengths of each label, such as ``EMISSION_LINES`` or ``ABSORPTION_LINES``. The
+        label sits at their median. Groups outside the x limits are left out.
+    fontsize : float
+        Label size.
 
-    fig, ax = spectrum_figure(
-        w,
-        z=0.02,
-        data=data,
-        unc=unc,
-        band_kw={},
-        medfilt=_mf(data, 21),
-        models=[{"flux": model, "label": "MAP model", "color": "C3"}],
+    Returns
+    -------
+    list of matplotlib.text.Text
+        The labels.
+    """
+    lo, hi = ax.get_xlim()
+    labels = []
+    for label, waves in lines.items():
+        mid = np.median(waves)
+        if lo < mid < hi:
+            for w in waves:
+                ax.axvline(w, ymin=0.95, ymax=1.0, color="k", lw=1.2)
+            kw = {"rotation": 90, "ha": "center", "va": "bottom", "fontsize": fontsize}
+            labels.append(ax.text(mid, 1.01, label, transform=ax.get_xaxis_transform(), **kw))
+    return labels
+
+
+def add_cutout(ax, image, rect=(0.885, 0.58, 0.11, 0.34), pixscale=0.262):
+    """Inset an image of the galaxy with the 1.5 arcsec DESI fibre drawn at its centre.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes to draw on.
+    image : np.ndarray or PIL.Image.Image
+        The image, north up.
+    rect : tuple of float
+        Left, bottom, width and height of the inset in axes units.
+    pixscale : float
+        Image scale in arcsec per pixel.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The inset.
+    """
+    inset = ax.inset_axes(rect)
+    inset.imshow(image, origin="upper")
+    ny, nx = np.shape(image)[:2]
+    centre = ((nx - 1) / 2, (ny - 1) / 2)
+    inset.add_patch(Circle(centre, 0.75 / pixscale, fill=False, ec="lime", lw=1.0))
+    inset.set_axis_off()
+    return inset
+
+
+def ladder_figure(steps, lines, *, n_median=9, fontsize=16):
+    """Draw a spectrum with the model of the last step, and one residual panel per step.
+
+    Parameters
+    ----------
+    steps : list of dict
+        One fit of the same galaxy per dict, from top to bottom. The keys are ``wave`` (observed,
+        in Angstrom), ``z``, ``flux``, ``unc`` and ``model`` (in maggies), ``mask`` (True for
+        fitted pixels), ``color`` and, to name the panel, ``label``.
+    lines : dict
+        Lines to mark, passed to ``mark_lines``.
+    n_median : int
+        Width in pixels of the median filter of the data.
+    fontsize : float
+        Size of all text.
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+        The figure.
+    axes : np.ndarray of matplotlib.axes.Axes
+        Spectrum panel, then the residual panels. Pixels that were not fitted are blank.
+    """
+    top = steps[-1]
+    wave, mask = top["wave"], top["mask"]
+    data, model = (
+        np.where(mask, to_flambda(wave * u.AA, top[k] * u.mgy).value, np.nan)
+        for k in ("flux", "model")
     )
-    plot_residual(ax[1], w, z=0.02, data=data, model=model, unc=unc)
-    fig.savefig("/tmp/spectrum_demo.pdf", bbox_inches="tight")
-    print("saved /tmp/spectrum_demo.pdf")
+    med = np.full(data.size, np.nan)
+    med[mask] = medfilt(data[mask], n_median)
+    fig, axes = spectrum_figure(
+        wave,
+        z=top["z"],
+        extra_panels=len(steps) - 1,
+        figsize=(14, 4 + 1.6 * len(steps)),
+        data=data,
+        data_kw={"color": "0.6", "lw": 0.6, "label": "DESI Spectrum"},
+        medfilt=med,
+        medfilt_kw={"lw": 0.5, "label": "Median Filter"},
+        models=[{"flux": model, "color": top["color"], "lw": 0.9, "label": "Model Fit"}],
+    )
+    for ax, s in zip(axes[1:], steps, strict=True):
+        chi = residual_chi(s["flux"], s["model"], s["unc"], s["mask"])
+        guide = {"color": "0.3", "lw": 1.0}
+        plot_residual(
+            ax, s["wave"], z=s["z"], chi=chi, levels=(2,), line_kw=guide, color=s["color"]
+        )
+        ax.set(ylim=(-5, 5), yticks=(-4, -2, 0, 2, 4), ylabel=r"$\chi$")
+        if "label" in s:
+            box = {"facecolor": "white", "edgecolor": s["color"], "boxstyle": "round,pad=0.25"}
+            kw = {"transform": ax.transAxes, "va": "top", "fontsize": fontsize, "bbox": box}
+            ax.text(0.01, 0.93, s["label"], **kw)
+    fitted = np.concatenate([_rest(s["wave"], s["z"])[s["mask"]] for s in steps])
+    axes[0].set(xlim=(fitted.min(), fitted.max()))
+    axes[0].set_ylim(bottom=0)
+    for ax in axes:
+        ax.label_outer()
+        ax.tick_params(labelsize=fontsize)
+        ax.xaxis.label.set_size(fontsize)
+        ax.yaxis.label.set_size(fontsize)
+    # The legend goes just above the tallest line label.
+    to_axes = axes[0].transAxes.inverted()
+    labels = mark_lines(axes[0], lines, fontsize)
+    height = max((to_axes.transform(t.get_window_extent().max)[1] for t in labels), default=1.0)
+    kw = {"loc": "lower center", "bbox_to_anchor": (0.5, height), "ncol": 3}
+    axes[0].legend(frameon=False, fontsize=fontsize, **kw)
+    return fig, axes
