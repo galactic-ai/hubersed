@@ -8,6 +8,7 @@ import numpy as np
 import pyarrow.parquet as pq
 from astropy.nddata import InverseVariance
 from desitarget.sv3.sv3_targetmask import bgs_mask
+from desiutil.dust import dust_transmission
 from specutils import Spectrum
 
 from hubersed.conversion import DESI_FLAM
@@ -146,6 +147,27 @@ def desi_spectrum(flux, ivar, z, targetid):
         redshift=z,
         meta={"targetid": targetid},
     )
+
+
+def deredden(spectrum, ebv):
+    """Correct a DESI spectrum for Milky Way dust.
+
+    DESI spectra are not corrected. This uses the Fitzpatrick (1999) law with R_V = 3.1.
+
+    Parameters
+    ----------
+    spectrum : specutils.Spectrum
+        Observed frame spectrum, from ``load_spectrum`` or ``desi_spectrum``.
+    ebv : float
+        E(B-V) of the Schlegel et al. (1998) map, the ``EBV`` column of the DESI catalogs. Do not
+        rescale it, desiutil does that.
+
+    Returns
+    -------
+    specutils.Spectrum
+        The spectrum with flux and inverse variance corrected.
+    """
+    return spectrum / dust_transmission(spectrum.spectral_axis.to_value(u.AA), ebv)
 
 
 def load_resolution_npz(path, arm=None):
