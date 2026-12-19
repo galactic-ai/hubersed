@@ -2,39 +2,30 @@
 
 Steps 1 (MILES), 2 (C3K ER + R matrix, afe 0), 3 (as 2 with free afe) and 4 (as 3, recoadd) of
 39633332836764152. For each step: log Z and its error from the pocoMC state, ESS, the largest log
-likelihood of the posterior samples, and chi2 of the max-likelihood spectrum (predict.py or fit_ladder
-predict) on the fitted pixels. Steps 2 and 3 share data and pixels, so only their log Z and chi2 are
-compared; steps 1 and 4 differ in pixels or data.
+likelihood of the posterior samples, and chi2 of the max-likelihood spectrum (predict.py) on the fitted
+pixels. Steps 2 and 3 share data and pixels, so only their log Z and chi2 are compared; steps 1 and 4
+differ in pixels or data.
 COMMAND: ``uv run --no-sync python experiments/2026-11-01_poco_repeats/ladder_evidence.py``.
 OUTPUT: results/2026-11-01_poco_repeats/39633332836764152/ladder_evidence.txt.
 """
 
 # %%
-import importlib.util
-from pathlib import Path
-
-import dill
+import fit
 import numpy as np
-import pocomc as pc
-
-from hubersed.paths import PATHS
 
 TID = 39633332836764152
-HERE = Path(__file__).resolve().parent
-OUT = PATHS["RESULTS"] / HERE.name / str(TID)
-STEPS = {  # paper step: folder of the pocoMC run, max-likelihood spectrum
-    "1 MILES": (OUT / "miles", OUT / "miles" / f"{TID}_miles_maxl.npz"),
-    "2 C3K ER + R matrix": (OUT / "afe0", OUT / "afe0" / f"{TID}_afe0_maxl.npz"),
-    "3 C3K ER + R matrix + afe": (OUT, OUT / f"{TID}_poco_maxl.npz"),
-    "4 as 3, recoadd": (OUT / "recoadd", OUT / "recoadd" / f"{TID}_recoadd_maxl.npz"),
+OUT = fit.OUT / str(TID)
+STEPS = {  # paper step: step of fit.py, max-likelihood spectrum
+    "1 MILES": ("miles", OUT / "miles" / f"{TID}_miles_maxl.npz"),
+    "2 C3K ER + R matrix": ("afe0", OUT / "afe0" / f"{TID}_afe0_maxl.npz"),
+    "3 C3K ER + R matrix + afe": ("dr1", OUT / f"{TID}_poco_maxl.npz"),
+    "4 as 3, recoadd": ("recoadd", OUT / "recoadd" / f"{TID}_recoadd_maxl.npz"),
 }
 
 
-def evidence(folder):
+def evidence(step):
     """Return log Z, its error, the ESS and the largest log likelihood of a pocoMC run."""
-    s = pc.Sampler.__new__(pc.Sampler)
-    with open(folder / "poco_neff1024" / "pmc_final.state", "rb") as f:
-        s.__dict__.update(dill.load(f))
+    s = fit.load_run(TID, step)
     _, w, logl, _ = s.posterior()
     w = w / w.sum()
     logz, logz_err = s.evidence()
@@ -49,16 +40,10 @@ def chi2(path):
     return float(np.sum(r**2)), int(good.sum())
 
 
-# %% register fit.py's module, whose likelihood the pocoMC states pickle by name
-spec = importlib.util.spec_from_file_location("quiescent_fit", HERE / "fit.py")
-wrapper = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(wrapper)
-wrapper.load_poco(TID)
-
 # %% one row per step, then the step 3 - step 2 differences
 rows, res = [], {}
-for label, (folder, maxl) in STEPS.items():
-    lz, lz_err, ess, lmax = evidence(folder)
+for label, (step, maxl) in STEPS.items():
+    lz, lz_err, ess, lmax = evidence(step)
     c2, n = chi2(maxl)
     res[label] = (lz, lz_err, c2)
     rows.append(f"{label:28s} log Z {lz:11.3f} +- {lz_err:.3f}  ESS {ess:6.0f}  max lnlike "

@@ -8,23 +8,26 @@ ladder_corner_sfh.png, ladder_corner_all_ssfr.png, ladder_posterior.txt.
 
 # %%
 import argparse
-import importlib.util
-import sys
-from pathlib import Path
 
+import analysis as ana
 import corner
-import dill
+import fit
 import matplotlib.pyplot as plt
 import numpy as np
-import pocomc as pc
 from matplotlib.lines import Line2D
 
 from hubersed.fitting.map_fits import sfh_from_theta
-from hubersed.paths import PATHS
 from hubersed.plotting.style import use_apj_style
 
-HERE = Path(__file__).resolve().parent
-RES = PATHS["RESULTS"] / HERE.name
+RES = fit.OUT
+RUNS = {  # step of fit.py: label, colour
+    "miles": ("MILES", "#b2182b"),
+    "c3k_hr": ("C3K HR (degraded)", "#2166ac"),
+    "c3k_hr_afe": ("C3K HR + afe (degraded)", "#e66101"),
+    "afe0": ("C3K ER + R matrix, afe 0, DR1 coadd", "#5aae61"),
+    "dr1": ("C3K ER + afe + R matrix, DR1 coadd", "#762a83"),
+    "recoadd": ("C3K ER + afe + R matrix, recoadd", "#1b9e77"),
+}
 SETS = {
     "ladder_corner": ["dust2", "dust_index", "A_V", "E(B-V)", "logzsol", "afe"],
     "ladder_corner_stars_dust": ["logzsol", "afe", "logmass", "dust2", "dust_ratio", "dust_index",
@@ -33,44 +36,16 @@ SETS = {
 }  # fmt: skip
 
 
-def load(name, path):
-    """Load the file at ``path`` as module ``name``."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def runs(tid):
     """Return (label, colour, model, posterior columns, weights, thetas) of each finished run."""
-    ana = load("poco_analysis", HERE / "analysis.py")
-    f08 = load("fit_1008", HERE.parent / "2026-10-08_continuum_outlier" / "fit.py")
-    poco = load("quiescent_fit", HERE / "fit.py").load_poco(tid)
-    ladder = load("fit_ladder", HERE / "fit_ladder.py")  # its afe_zero builder; nothing is patched
-    d = RES / str(tid)
-    z = float(np.load(d / f"{tid}_poco_maxl.npz")["z"])
-    spec = (
-        ("MILES", "#b2182b", d / "miles", lambda: f08.make_model(z, False, "none")),
-        ("C3K HR (degraded)", "#2166ac", d / "c3k_hr", lambda: f08.make_model(z, False, "zero")),
-        ("C3K HR + afe (degraded)", "#e66101", d / "c3k_hr_afe",
-         lambda: f08.make_model(z, False, "free")),
-        ("C3K ER + R matrix, afe 0, DR1 coadd", "#5aae61", d / "afe0",
-         lambda: ladder.afe_zero(poco.make_model)(z)),
-        ("C3K ER + afe + R matrix, DR1 coadd", "#762a83", d, lambda: poco.make_model(z)),
-        ("C3K ER + afe + R matrix, recoadd", "#1b9e77", d / "recoadd", lambda: poco.make_model(z)),
-    )  # fmt: skip
+    z = float(np.load(RES / str(tid) / f"{tid}_poco_maxl.npz")["z"])
     out = []
-    for label, colour, folder, make in spec:
-        path = folder / "poco_neff1024" / "pmc_final.state"
-        if not path.exists():
+    for step, (label, colour) in RUNS.items():
+        if not (fit.run_folder(tid, step) / "pmc_final.state").exists():
             print(f"{label}: no posterior yet")
             continue
-        model = make()
-        s = pc.Sampler.__new__(pc.Sampler)
-        with open(path, "rb") as f:
-            s.__dict__.update(dill.load(f))
-        usamp, w, _, _ = s.posterior()
+        model = fit.make_model(z, step)
+        usamp, w, _, _ = fit.load_run(tid, step).posterior()
         assert usamp.shape[1] == model.ndim, f"{label}: {usamp.shape[1]} != {model.ndim} free"
         theta = np.array([model.prior_transform(x) for x in usamp])
         w = w / w.sum()

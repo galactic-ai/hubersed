@@ -6,9 +6,9 @@ of derived.py.
 log Z*/Zsun is derived.py's MIST2 log10(Z/Zsun) at [Fe/H] = logzsol and the run's [alpha/Fe]
 (0 for MILES). FSPS sets the MIST Z grid to 10^[Fe/H] zsol (sps_setup.f90), so logzsol is [Fe/H].
 The inset in the empty upper triangle shows the sSFR of each age bin, the bin's SFR over the surviving
-mass of each draw, as the median and 16-84% of the same draws; each run's model is built as in
-ladder_corner.py to turn the draws into bin masses. Masses move from the fits' WMAP9 distance to
-Planck18 (planck18_mass_shift); the sSFR inset is a ratio and does not move.
+mass of each draw, as the median and 16-84% of the same draws. Each run's model of fit.py turns the
+draws into bin masses. Masses move from the fits' WMAP9 distance to Planck18 (planck18_mass_shift).
+The sSFR inset is a ratio and does not move.
 INPUTS: results/2026-11-01_poco_repeats/<TID>/derived/ draws_<RUN>.npz and fsps_<RUN>.npz;
 FastSpecFit v4.0 and Li+26 in data/.
 COMMAND: ``uv run --no-sync python experiments/2026-11-01_poco_repeats/case2_corners.py``.
@@ -16,11 +16,8 @@ OUTPUT: results/2026-11-01_poco_repeats/39633332836764152/corners_case2.pdf and 
 """
 
 # %%
-import importlib.util
-import sys
-from pathlib import Path
-
 import corner
+import fit
 import matplotlib.pyplot as plt
 import numpy as np
 from astropy.io import fits
@@ -34,9 +31,7 @@ from hubersed.plotting.style import use_apj_style
 from hubersed.sps.utils import planck18_mass_shift
 
 TID = 39633332836764152
-HERE = Path(__file__).resolve().parent
-RES = PATHS["RESULTS"] / HERE.name
-OUT = RES / str(TID)
+OUT = fit.OUT / str(TID)
 RUNS = {  # derived.py run: label, colour of ladder_plot.py; drawn in this order
     "miles": ("1 MILES", "#D55E00"),
     "afe0": ("2 C3K ER + R matrix", "#CC79A7"),
@@ -71,29 +66,6 @@ def samples(run):
         "t50": d["post_t50"],
         "dust2": th[:, labels.index("dust2")],
         "dust_index": th[:, labels.index("dust_index")],
-    }
-
-
-def load(name, path):
-    """Load the file at ``path`` as module ``name``."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def models():
-    """Return the model of each run, built as in ladder_corner.py."""
-    f08 = load("fit_1008", HERE.parent / "2026-10-08_continuum_outlier" / "fit.py")
-    poco = load("quiescent_fit", HERE / "fit.py").load_poco(TID)
-    ladder = load("fit_ladder", HERE / "fit_ladder.py")
-    z = float(np.load(OUT / f"{TID}_poco_maxl.npz")["z"])
-    return {
-        "miles": f08.make_model(z, False, "none"),
-        "afe0": ladder.afe_zero(poco.make_model)(z),
-        "dr1": poco.make_model(z),
-        "recoadd": poco.make_model(z),
     }
 
 
@@ -160,7 +132,8 @@ for run, s in SAMP.items():
 # axis ranges span these quantiles of the draws; t50 is cut to 5-95% (Nikhil, 2026-11-30)
 TAIL = {"t50": 0.05}
 T50_TICKS = (6.2, 6.6)  # Gyr
-SSFR = {run: bin_ssfr(model, run) for run, model in models().items()}
+Z = float(np.load(OUT / f"{TID}_poco_maxl.npz")["z"])
+SSFR = {run: bin_ssfr(fit.make_model(Z, run), run) for run in RUNS}
 
 
 def draw_corner(fig, names, runs, label_size=10, labelpad=0.0):

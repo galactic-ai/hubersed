@@ -4,7 +4,7 @@ QUESTION: what do C3K ER continuum fits give for the two outliers that repeat in
 (2026-11-01_repeats92), and where do the max-likelihood models miss the data?
 HYPOTHESIS: none registered.
 INPUTS: <TARGETID>/poco_neff1024/pmc_final.state and <TARGETID>_poco_maxl.npz (predict.py), the
-model of fit.py, KC13 as 2026-10-31_poco_c3k_er_dark_39633433328091196/analysis.py.
+model of fit.py, the KC13 attenuation curve.
 SEED: 0, for 20000 prior draws and 2000 sSFR draws.
 COMMAND: ``uv run --no-sync python experiments/2026-11-01_poco_repeats/analysis.py --tid <TARGETID>``.
 RESULT: 2026-11-02, six fits (25, 40, 78, 71, 75, 79). Max-likelihood chi2/N 0.989 to 1.086,
@@ -16,22 +16,18 @@ corner.png, corner_stars_dust.png, corner_sfh.png, corner_all_ssfr.png.
 
 # %%
 import argparse
-import importlib.util
-from pathlib import Path
 
 import astropy.units as u
 import corner
-import dill
+import fit
 import matplotlib.pyplot as plt
 import numpy as np
-import pocomc as pc
 from scipy.signal import medfilt
 
 from hubersed.conversion import to_flambda
 from hubersed.fitting.map_fits import sfh_from_theta
 from hubersed.plotting.style import use_apj_style
 
-HERE = Path(__file__).resolve().parent
 N_PRIOR = 20000
 CORNER = ["dust2", "dust_index", "A_V", "E(B-V)", "logzsol", "afe"]
 TABLE = [
@@ -78,15 +74,10 @@ def columns(model, theta):
 
 def main(tid):
     """Write the table, prior edges, corners and best fit of one target."""
-    spec = importlib.util.spec_from_file_location("quiescent_fit", HERE / "fit.py")
-    wrapper = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(wrapper)
-    poco = wrapper.load_poco(tid)
-    out = poco.OUT
-    model = poco.state(with_sps=False)[0]
-    s = pc.Sampler.__new__(pc.Sampler)
-    with open(out / "poco_neff1024" / "pmc_final.state", "rb") as f:
-        s.__dict__.update(dill.load(f))
+    out = fit.OUT / str(tid)
+    d = np.load(out / f"{tid}_poco_maxl.npz")
+    model = fit.make_model(float(d["z"]), "dr1")
+    s = fit.load_run(tid, "dr1")
     usamp, w, logl, _ = s.posterior()
     w = w / w.sum()
     ess = 1.0 / np.sum(w**2)
@@ -193,7 +184,6 @@ def main(tid):
     red_corner(names, out / "corner_all_ssfr.png", inset=True)
 
     # data with the max-likelihood model, then chi
-    d = np.load(out / f"{tid}_poco_maxl.npz")
     g = d["good"]
     rest = d["wave"] / (1 + float(d["z"]))
 

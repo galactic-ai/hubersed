@@ -11,16 +11,14 @@ OUTPUT: results/2026-11-01_poco_repeats/<TID>/derived/ draws_<RUN>.npz, fsps_<RU
 
 # %%
 import argparse
-import importlib.util
 import os
-import sys
 import time
 from pathlib import Path
 
+import fit
 import numpy as np
 
 from hubersed.io import desi
-from hubersed.paths import PATHS
 from hubersed.sps.utils import planck18_mass_shift
 
 if os.environ.get("SPEC_DATA"):  # staged Parquet dataset; data/ is not mounted on compute nodes
@@ -28,8 +26,6 @@ if os.environ.get("SPEC_DATA"):  # staged Parquet dataset; data/ is not mounted 
         Path(os.environ["SPEC_DATA"]) / "datasets" / "desi_sv3_bright_v1",
     )
 
-HERE = Path(__file__).resolve().parent
-RES = PATHS["RESULTS"] / HERE.name
 NDRAW = 1000
 RUNS = {
     "miles": "MILES",
@@ -42,20 +38,9 @@ RUNS = {
 LW_WINDOW = (5580.0, 6820.0)
 
 
-def load(name, path):
-    """Load the file at ``path`` as module ``name``."""
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def out_dir(tid):
     """Return the output folder of ``tid``, created if needed."""
-    d = RES / str(tid) / "derived"
+    d = fit.OUT / str(tid) / "derived"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -96,11 +81,12 @@ def sfh_quantities(model, theta, t_obs, t_to_z):
 
 def draws(tid):
     """Write posterior and prior draws and their SFH-only quantities for every run."""
-    lc = load("ladder_corner", HERE / "ladder_corner.py")
-    lh = load("ladder_hist", HERE / "ladder_hist.py")
-    ana, rr = lc.runs(tid)
+    import ladder_corner
+    import ladder_hist
+
+    _, rr = ladder_corner.runs(tid)
     assert [r[0] for r in rr] == list(RUNS.values()), [r[0] for r in rr]
-    logz, _ = lh.mist2_logz(RES / "mist2_zh.txt")
+    logz, _ = ladder_hist.mist2_logz(fit.OUT / "mist2_zh.txt")
     t_to_z = cosmic_to_z()
     from hubersed.sps.utils import universe_age_gyr
 
@@ -145,11 +131,7 @@ def fsps(tid, key, n=None, build=0):
     build : int
         If nonzero, build every C3K SSP slot first with at most this many helpers.
     """
-    if key == "dr1":
-        poco = load("quiescent_fit", HERE / "fit.py").load_poco(tid)
-    else:
-        poco = load("fit_ladder", HERE / "fit_ladder.py").load_ladder(tid, key)
-    model, _, sps = poco.state()
+    _, model, sps = fit.build(tid, key)
     if build and getattr(sps.ssp, "build_ssps", None) is not None and key != "miles":
         k = max(1, min(build, int((commit_room_gib() - 10) // 15)))
         t0 = time.time()
