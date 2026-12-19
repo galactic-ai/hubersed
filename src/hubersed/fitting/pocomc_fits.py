@@ -1,0 +1,118 @@
+"""pocoMC fits through prospector, on forked workers that share one set of SSPs.
+
+A fit script passes ``build``, which returns ([observation], model, source). Every worker calls it for
+each likelihood, so it must cache its result.
+"""
+
+import multiprocessing as mp
+from functools import partial
+
+import numpy as np
+from jax._src.xla_bridge import backends_are_initialized
+from prospect.fitting import fit_model
+from prospect.io.read_results import results_from
+from prospect.io.write_results import write_hdf5
+
+from hubersed.fitting.node_pool import NodePool, serve
+from hubersed.mocks import seds
+from hubersed.sps.ssp_cache import load_ssp_cache
+
+
+def run(build, h5, pool, **options):
+    """Run pocoMC, or resume it from the newest state next to ``h5``, and write ``h5``.
+
+    ``options`` are passed on to prospector's ``fit_model``.
+    """
+    observations, model, _ = build()
+    h5.parent.mkdir(parents=True, exist_ok=True)
+    states = h5.parent.glob("pmc_[0-9]*.state")
+    resume = max(states, key=lambda p: int(p.stem.split("_")[1]), default=None)
+    print(f"{h5}: {model.ndim} parameters, resume from {resume}", flush=True)
+    settings = dict(
+        nested_sampler="pocomc",
+        nested_target_n_effective=4096,
+        n_effective=1024,
+        n_active=512,
+        n_evidence=4096,
+        random_state=0,
+        output_dir=str(h5.parent),
+        output_label="pmc",
+        pytorch_threads=16,  # the flow trains in the parent while the workers wait
+        **options,
+    )
+    sampling = fit_model(
+        observations,
+        model,
+        None,
+        likelihood_builder=build,
+        pool=pool,
+        resume_state_path=resume,
+        **settings,
+    )["sampling"]
+    write_hdf5(str(h5), settings, model, observations, sampling, None)
+
+
+def model_spectrum(build, theta):
+    """Return the model spectrum at ``theta``."""
+    observations, model, sps = build()
+    return np.asarray(model.predict(theta, observations, sps=sps)[0][0])
+
+
+def predict(build, h5, pool):
+    """Write the data, the best fit and the percentiles of 100 posterior draws to predict.npz."""
+    res, _, _ = results_from(str(h5))
+    chain, weights, lnlike = res["unstructured_chain"], res["weights"], res["lnlike"]
+    best = int(np.argmax(lnlike))
+    draws = np.random.default_rng(0).choice(len(chain), 100, p=weights / weights.sum())
+    spec = np.array(pool.map(partial(model_spectrum, build), [chain[best], *chain[draws]]))
+    (obs,), model, _ = build()
+    p16, p50, p84 = np.percentile(spec[1:], (16, 50, 84), axis=0)
+    chi = np.where(obs.mask, (obs.flux - spec[0]) / obs.uncertainty, np.nan)
+    np.savez(
+        h5.with_name("predict.npz"),
+        wave=obs.wavelength,
+        flux=obs.flux,
+        unc=obs.uncertainty,
+        mask=obs.mask,
+        labels=model.theta_labels(),
+        theta_ml=chain[best],
+        lnlike_ml=lnlike[best],
+        spec_ml=spec[0],
+        spec_p16=p16,
+        spec_p50=p50,
+        spec_p84=p84,
+        chi_ml=chi,
+        chi2_ml=np.nansum(chi**2),
+        n_pix=obs.mask.sum(),
+    )
+
+
+def add_worker_options(parser):
+    """Add the options of ``run_on_workers`` to ``parser``."""
+    parser.add_argument("--cache", required=True, help="SSP cache npz of this FSPS build")
+    parser.add_argument("--workers", type=int, default=124, help="workers per node")
+    parser.add_argument("--mpi", action="store_true", help="one MPI process per node")
+
+
+def run_on_workers(action, cache, workers, mpi):
+    """Load the SSPs of ``cache``, fork the workers and call ``action(pool)``.
+
+    With ``mpi`` each node forks its own workers, and only rank 0 calls ``action``.
+    """
+    seds._setup_process()
+    sp = seds._ssp_population()  # kept for the life of the pool, as write_mock_seds does
+    load_ssp_cache(sp, cache, free_speclib=True)
+    assert not backends_are_initialized(), "a JAX backend started before the workers were forked"
+    ctx = mp.get_context("fork")
+    with ctx.Pool(workers, seds._init_worker, (0, None, ctx.Value("i", 0))) as pool:
+        if not mpi:
+            action(pool)
+            return
+        from mpi4py import MPI  # starts MPI, so only after the fork
+
+        if MPI.COMM_WORLD.rank > 0:
+            serve(MPI.COMM_WORLD, pool)
+        else:
+            nodes = NodePool(MPI.COMM_WORLD, pool)
+            action(nodes)
+            nodes.close()

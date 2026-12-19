@@ -13,21 +13,16 @@ OUTPUT: results/2026-11-25_emline_masked_broad/<STEMS[step]>/ (pmc_<i>.state, .h
 
 import argparse
 import json
-import multiprocessing as mp
 from functools import cache, partial
 
 import astropy.units as u
 import numpy as np
-from jax._src.xla_bridge import backends_are_initialized
-from prospect.fitting import fit_model
-from prospect.io.read_results import results_from
-from prospect.io.write_results import write_hdf5
 from prospect.models.priors import LogUniform, TopHat
 from prospect.models.sedmodel import HyperSpecModel
 from prospect.observation import ResolutionMatrixSpectrum
 
 from hubersed.conversion import DESI_FLAM, ivar_to_maggies, to_maggies
-from hubersed.fitting.node_pool import NodePool, serve
+from hubersed.fitting.pocomc_fits import add_worker_options, predict, run, run_on_workers
 from hubersed.io.desi import load_resolution_npz, load_spectrum
 from hubersed.mocks import seds
 from hubersed.paths import PATHS
@@ -40,7 +35,6 @@ from hubersed.sps.line_columns import (
     line_mask,
 )
 from hubersed.sps.parameter_file import WAVE_OBS
-from hubersed.sps.ssp_cache import load_ssp_cache
 from hubersed.sps.utils import universe_age_gyr
 
 TID = 39627770174637084
@@ -106,98 +100,15 @@ def build(step=9):
     return [obs], HyperSpecModel(params, line_columns=build_columns(names)), sps
 
 
-def run(pool, step):
-    """Run or resume pocoMC through prospector and write the result."""
-    observations, model, _ = build(step)
-    folder = OUT / STEMS[step]
-    folder.mkdir(parents=True, exist_ok=True)
-    states = folder.glob("pmc_[0-9]*.state")
-    resume = max(states, key=lambda p: int(p.stem.split("_")[1]), default=None)
-    print(f"{model.ndim} parameters, resume from {resume}", flush=True)
-    settings = dict(
-        nested_sampler="pocomc",
-        nested_target_n_effective=4096,
-        n_effective=1024,
-        n_active=512,
-        n_max_steps=300,
-        n_evidence=4096,
-        random_state=0,
-        save_every=2,
-        output_dir=str(folder),
-        output_label="pmc",
-        pytorch_threads=16,  # the flow trains in the parent while the workers wait
-    )
-    sampling = fit_model(
-        observations,
-        model,
-        None,
-        likelihood_builder=partial(build, step),
-        pool=pool,
-        resume_state_path=resume,
-        **settings,
-    )["sampling"]
-    write_hdf5(str(folder / f"{STEMS[step]}.h5"), settings, model, observations, sampling, None)
-
-
-def predict_one(step, theta):
-    """Return the model spectrum at ``theta``."""
-    observations, model, sps = build(step)
-    return np.asarray(model.predict(theta, observations, sps=sps)[0][0])
-
-
-def predict(pool, step):
-    """Write the data, the best fit and the percentiles of 100 posterior draws to predict.npz."""
-    folder = OUT / STEMS[step]
-    res, _, _ = results_from(str(folder / f"{STEMS[step]}.h5"))
-    chain, weights, lnlike = res["unstructured_chain"], res["weights"], res["lnlike"]
-    best = int(np.argmax(lnlike))
-    draws = np.random.default_rng(0).choice(len(chain), 100, p=weights / weights.sum())
-    spec = np.array(pool.map(partial(predict_one, step), [chain[best], *chain[draws]]))
-    (obs,), model, _ = build(step)
-    p16, p50, p84 = np.percentile(spec[1:], (16, 50, 84), axis=0)
-    chi = np.where(obs.mask, (obs.flux - spec[0]) / obs.uncertainty, np.nan)
-    np.savez(
-        folder / "predict.npz",
-        wave=obs.wavelength,
-        flux=obs.flux,
-        unc=obs.uncertainty,
-        mask=obs.mask,
-        labels=model.theta_labels(),
-        theta_ml=chain[best],
-        lnlike_ml=lnlike[best],
-        spec_ml=spec[0],
-        spec_p16=p16,
-        spec_p50=p50,
-        spec_p84=p84,
-        chi_ml=chi,
-        chi2_ml=np.nansum(chi**2),
-        n_pix=obs.mask.sum(),
-    )
-
-
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("action", choices=("run", "predict"))
     p.add_argument("--step", type=int, choices=sorted(STEMS), default=9)
-    p.add_argument("--cache", required=True, help="SSP cache npz of this FSPS build")
-    p.add_argument("--workers", type=int, default=124, help="workers per node")
-    p.add_argument("--mpi", action="store_true", help="one MPI process per node")
+    add_worker_options(p)
     args = p.parse_args()
-    action = partial({"run": run, "predict": predict}[args.action], step=args.step)
-    seds._setup_process()
-    sp = seds._ssp_population()  # kept for the life of the pool, as write_mock_seds does
-    load_ssp_cache(sp, args.cache, free_speclib=True)
-    assert not backends_are_initialized(), "a JAX backend started before the workers were forked"
-    ctx = mp.get_context("fork")
-    with ctx.Pool(args.workers, seds._init_worker, (0, None, ctx.Value("i", 0))) as pool:
-        if not args.mpi:
-            action(pool)
-            raise SystemExit
-        from mpi4py import MPI  # starts MPI, so only after the fork
-
-        if MPI.COMM_WORLD.rank > 0:
-            serve(MPI.COMM_WORLD, pool)
-        else:
-            nodes = NodePool(MPI.COMM_WORLD, pool)
-            action(nodes)
-            nodes.close()
+    target = (partial(build, args.step), OUT / STEMS[args.step] / f"{STEMS[args.step]}.h5")
+    if args.action == "run":
+        action = partial(run, *target, n_max_steps=300, save_every=2)
+    else:
+        action = partial(predict, *target)
+    run_on_workers(action, args.cache, args.workers, args.mpi)
