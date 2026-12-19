@@ -7,7 +7,7 @@
 #SBATCH -o results/2026-12-16_train_cue_mask_spender/flows_%j.out
 # Run flows.sh for one encoder and mock set on the 3 GPUs of one node.
 # Usage, from the repository root:
-# sbatch -A <account> --export=ALL,ENC=<current|cue>,MOCKS=<ubersed|pop> experiments/2026-12-16_train_cue_mask_spender/flows.slurm
+# sbatch -A <account> --export=ALL,ENC=<current|cue>,MOCKS=ubersed experiments/2026-12-16_train_cue_mask_spender/flows.slurm
 set -euo pipefail
 echo "ENC=$ENC MOCKS=$MOCKS"
 bash experiments/2026-12-16_train_cue_mask_spender/flows.sh

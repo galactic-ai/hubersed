@@ -4,11 +4,11 @@
 # as 2026-12-14_ubersed_mocks/flows.sh. Results go to results/2026-12-16_train_cue_mask_spender/<ENC>_<MOCKS>.
 # A rerun keeps latents.npz and the flows already saved, and fits only the missing ones.
 # Run from the repository root on a GPU node of your own, after the encode of all three sets:
-# ENC=<current|cue> MOCKS=<ubersed|pop> bash experiments/2026-12-16_train_cue_mask_spender/flows.sh
+# ENC=<current|cue> MOCKS=ubersed bash experiments/2026-12-16_train_cue_mask_spender/flows.sh
 set -euo pipefail
 PY=.venv/bin/python
 L=$SCRATCH/cue_mask_spender/latents_${ENC:?set ENC to current or cue}
-OUT=results/2026-12-16_train_cue_mask_spender/${ENC}_${MOCKS:?set MOCKS to ubersed or pop}
+OUT=results/2026-12-16_train_cue_mask_spender/${ENC}_${MOCKS:?set MOCKS to ubersed}
 MOCK="prospector_noise_spec_ubersed_{}latent_snr3.h5"
 git log --oneline -1
 if [ ! -f $OUT/latents.npz ]; then
