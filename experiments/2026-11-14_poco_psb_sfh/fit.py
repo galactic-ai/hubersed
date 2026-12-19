@@ -1,13 +1,12 @@
-"""pocoMC fits of gallery105 22, 51, 69 and 99 with a stochastic SFH (A) and a PSB SFH (B).
+"""pocoMC fits of the post-starburst 39633421919584782 with a stochastic and a post-starburst SFH.
 
-AC and BC add Cue, AC0 is AC with afe fixed at 0, and the _main models fit the main survey coadd of
-99. Prospector runs pocoMC. The workers of the node share one set of SSPs.
+Both models are C3K ER stars with free [alpha/Fe], Cue gas and the DR1 resolution matrix, without
+broad lines. The model stochastic has the SFH of the UberSED mocks, and psb the continuity
+post-starburst SFH of prospector. All other priors are those of the UberSED mocks. The spectrum is
+corrected for Milky Way dust.
 
-COMMAND: from the repository root, on one node with a C3K ER python-fsps build on PYTHONPATH,
-``SPS_HOME=<fsps> .venv/bin/python experiments/2026-11-14_poco_psb_sfh/fit.py --tid <TARGETID>
---model B --cache <ssp_cache.npz>``. A rerun resumes from the newest state. On several nodes, launch
-one ``python -m mpi4py fit.py --mpi`` per node with the same options.
-OUTPUT: results/2026-11-14_poco_psb_sfh/<TARGETID>/<model>/ (pmc_<i>.state, fit.h5).
+COMMAND: fit.slurm, which calls ``fit.py {run,predict} --model <model> --cache <ssp_cache.npz>``.
+OUTPUT: results/2026-11-14_poco_psb_sfh/39633421919584782/<model>/{fit.h5,predict.npz}.
 """
 
 import argparse
@@ -17,115 +16,83 @@ from functools import cache, partial
 import astropy.units as u
 import fsps
 import numpy as np
-from prospect.models.priors import LogUniform, TopHat
 from prospect.models.sedmodel import HyperSpecModel, SpecModel
-from prospect.models.templates import TemplateLibrary
+from prospect.models.templates import TemplateLibrary, adjust_stochastic_params
 from prospect.observation import ResolutionMatrixSpectrum
-from spender.data.desi import DESI
 
-from hubersed.conversion import DESI_FLAM, ivar_to_maggies, to_maggies
-from hubersed.fitting.pocomc_fits import add_worker_options, run, run_on_workers
-from hubersed.io.desi import load_resolution_npz, load_spectrum
+from hubersed.conversion import ivar_to_maggies, to_maggies
+from hubersed.fitting.pocomc_fits import add_worker_options, predict, run, run_on_workers
+from hubersed.io.desi import deredden, load_resolution_npz, load_spectrum
 from hubersed.mocks import seds
+from hubersed.mocks.priors import ubersed_params
 from hubersed.paths import PATHS
-from hubersed.sps.config import build_continuum_model
-from hubersed.sps.parameter_file import WAVE_OBS, build_sps
+from hubersed.sps.config import library_sigma_floor
+from hubersed.sps.parameter_file import WAVE_OBS
 from hubersed.sps.utils import universe_age_gyr
 
-OUT = PATHS["RESULTS"] / "2026-11-14_poco_psb_sfh"
-MODELS = ("A", "B", "AC", "BC", "AC0", "AC_main", "BC_main")
-Z_MAIN = {39633421919584782: 0.01507489}  # Redrock redshift of the main survey coadd, from SPARCL
-STOCHASTIC = ("agebins", "mass", "logsfr_ratios", "sfh", "sigma_reg", "tau_eq", "tau_in",
-              "sigma_dyn", "tau_dyn")  # fmt: skip
-PSB = ("sfh", "tflex", "nflex", "nfixed", "tlast", "logsfr_ratio_young", "logsfr_ratio_old",
+TID = 39633421919584782
+EBV = 0.011994  # Milky Way E(B-V) (SFD), from FastSpecFit
+OUT = PATHS["RESULTS"] / "2026-11-14_poco_psb_sfh" / str(TID)
+MODELS = ("stochastic", "psb")
+HYPERS = ("sigma_reg", "tau_eq", "tau_in", "sigma_dyn", "tau_dyn")
+PSB = ("tflex", "nflex", "nfixed", "tlast", "logsfr_ratio_young", "logsfr_ratio_old",
        "logsfr_ratios", "mass", "agebins")  # fmt: skip
 
 
-def load_data(tid, name):
-    """Return z, flux and uncertainty in maggies, good pixels and the R file for model ``name``."""
-    main = name.endswith("_main")
-    stem = "resolution_matrix_main" if main else "resolution_matrix"
-    r = load_resolution_npz(OUT / str(tid) / f"{stem}.npz")
-    assert np.allclose(r["wave"], WAVE_OBS, rtol=0, atol=1e-3), "R grid differs from WAVE_OBS"
-    if main:  # spender's pixel cuts, as in the SV3 spectra
-        z = Z_MAIN[tid]
-        flux, ivar = r["flux"] * DESI_FLAM, r["ivar"] * DESI_FLAM**-2
-        good = (r["ivar"] > 1e-6) & ~np.asarray(DESI._skyline_mask, bool)
-    else:
-        s = load_spectrum(tid)
-        z = float(s.redshift.value)
-        flux, ivar = s.flux, s.uncertainty.quantity
-        good = ~s.mask & (r["ivar"] > 0)
-    rest = WAVE_OBS / (1 + z)
-    flux = to_maggies(WAVE_OBS * u.AA, flux).value
-    ivar = ivar_to_maggies(WAVE_OBS * u.AA, ivar).value
-    good &= np.isfinite(flux) & np.isfinite(ivar) & (ivar > 0)
-    good &= (rest >= seds.REST_WINDOW[0]) & (rest < seds.REST_WINDOW[1])
-    unc = np.where(good, 1 / np.sqrt(np.where(good, ivar, 1.0)), np.inf)
-    return z, np.where(good, flux, 0.0), unc, good, r
+def make_model(name, z, floor):
+    """Return model ``name`` of MODELS, with the UberSED mock parameters but no broad lines."""
+    params = {k: v for k, v in ubersed_params(z, floor).items() if "broad" not in k}
+    if name == "stochastic":
+        return HyperSpecModel(adjust_stochastic_params(params))
 
+    template = copy.deepcopy(TemplateLibrary["continuity_psb_sfh"])
+    params = {k: v for k, v in params.items() if k not in HYPERS} | {k: template[k] for k in PSB}
 
-def stochastic_params(z):
-    """Return the parameters of model A at redshift ``z``."""
-    _, params = build_continuum_model(z)
-    params["add_neb_emission"] = dict(N=1, isfree=False, init=False)
-    params["tau_in"].update(isfree=False, init=universe_age_gyr(z))
-    free = dict(isfree=True)
-    params["sigma_reg"].update(free, prior=LogUniform(mini=0.1, maxi=3.0))
-    params["tau_eq"].update(free, init=0.1, prior=LogUniform(mini=0.01, maxi=1.0))
-    params["sigma_dyn"].update(free, init=0.05, prior=LogUniform(mini=0.01, maxi=1.0))
-    params["tau_dyn"].update(free, init=0.005, prior=LogUniform(mini=0.001, maxi=0.02))
-    params["afe"] = dict(N=1, isfree=True, init=0.0, prior=TopHat(mini=-0.2, maxi=0.6))
-    return params
-
-
-def psb_params(z):
-    """Return the parameters of model B, model A with the PSB SFH of prospector."""
-    params = {k: v for k, v in stochastic_params(z).items() if k not in STOCHASTIC}
-    psb = copy.deepcopy(TemplateLibrary["continuity_psb_sfh"])
-    params.update({k: psb[k] for k in PSB})
-    tflex, nflex = float(psb["tflex"]["init"]), int(psb["nflex"]["init"])
-    young = float(10 ** psb["agebins"]["init"][0, 1])  # 0.2 Gyr, the tlast init
-    flexible = np.linspace(young + 0.2e9, tflex * 1e9, nflex)
-    fixed = np.linspace(tflex * 1e9, universe_age_gyr(z) * 1e9, 4)[1:]
-    edges = np.r_[1.0, young, flexible, fixed]
-    params["agebins"]["init"] = np.log10(np.array([edges[:-1], edges[1:]]).T)
-    return params
-
-
-def make_model(name, z):
-    """Return model ``name`` of MODELS at redshift ``z``."""
-    params = stochastic_params(z) if name[0] == "A" else psb_params(z)
-    if "C" in name:
-        params.update(copy.deepcopy(TemplateLibrary["cue_stellar_nebular"]))
-        params["nebemlineinspec"] = dict(N=1, isfree=False, init=False)
-        width = TopHat(mini=10.0, maxi=250.0)
-        params["eline_sigma"] = dict(N=1, isfree=True, init=100.0, units="km/s", prior=width)
-    if name == "AC0":
-        params["afe"] = dict(N=1, isfree=False, init=0.0)
-    return HyperSpecModel(params) if name[0] == "A" else SpecModel(params)
+    # the template's bins, ending at the age of the universe at z
+    tflex, nflex = 1e9 * template["tflex"]["init"], template["nflex"]["init"]
+    flexible = np.linspace(0.4e9, tflex, nflex)
+    fixed = np.linspace(tflex, 1e9 * universe_age_gyr(z), template["nfixed"]["init"] + 1)[1:]
+    edges = np.log10(np.r_[1.0, 0.2e9, flexible, fixed])
+    params["agebins"]["init"] = np.column_stack([edges[:-1], edges[1:]])
+    return SpecModel(params)
 
 
 @cache
-def build(tid, name):
-    """Return ([observation], model, source) of one fit. Each process builds it once."""
-    sps = seds._get_sps() if "C" in name else build_sps(zero_library_resolution=False)
+def build(name):
+    """Return ([observation], model, source) of model ``name``. Each process builds it once."""
+    s = deredden(load_spectrum(TID), EBV)
+    r = load_resolution_npz(OUT / "resolution_matrix.npz")
+
+    sps = seds._get_sps()
     assert sps.ssp.libraries[1] == b"c3k_er", sps.ssp.libraries
     assert fsps.fsps.driver.get_nafe() == 5, "FSPS was built without AFE_FLAG"
-    z, flux, unc, good, r = load_data(tid, name)
+
+    z, wave = float(s.redshift.value), WAVE_OBS * u.AA
+    assert np.allclose(r["wave"], WAVE_OBS, rtol=0, atol=1e-3), "R grid differs from WAVE_OBS"
+    flux = to_maggies(wave, s.flux).value
+    ivar = ivar_to_maggies(wave, s.uncertainty.quantity).value
+    rest = WAVE_OBS / (1 + z)
+    good = np.isfinite(flux) & np.isfinite(ivar) & (ivar > 0)
+    good &= (rest >= seds.REST_WINDOW[0]) & (rest < seds.REST_WINDOW[1])
+
     obs = ResolutionMatrixSpectrum(
-        wavelength=r["wave"], resolution_matrix=r["res"], flux=flux, uncertainty=unc, mask=good
+        wavelength=r["wave"],
+        resolution_matrix=r["res"],
+        flux=np.where(good, flux, 0.0),
+        uncertainty=np.where(good, 1 / np.sqrt(np.where(good, ivar, 1.0)), np.inf),
+        mask=good,
     )
     obs.rectify()
-    return [obs], make_model(name, z), sps
+    return [obs], make_model(name, z, library_sigma_floor(sps, *seds.REST_WINDOW)), sps
 
 
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--tid", type=int, required=True)
-    p.add_argument("--model", choices=MODELS, default="A")
+    p = argparse.ArgumentParser()
+    p.add_argument("action", choices=("run", "predict"))
+    p.add_argument("--model", choices=MODELS, required=True)
     add_worker_options(p)
     args = p.parse_args()
-    h5 = OUT / str(args.tid) / args.model / "fit.h5"
-    action = partial(run, partial(build, args.tid, args.model), h5, save_every=1, verbose=True)
+    options = dict(n_max_steps=300, save_every=2) if args.action == "run" else {}
+    action = partial({"run": run, "predict": predict}[args.action], partial(build, args.model),
+                     OUT / args.model / "fit.h5", **options)  # fmt: skip
     run_on_workers(action, args.cache, args.workers, args.mpi)

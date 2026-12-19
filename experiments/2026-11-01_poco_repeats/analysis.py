@@ -1,226 +1,120 @@
-"""pocoMC posteriors and best fits of follow-up batch targets (#17), as 2026-10-31_poco_robust6.
+"""Figures and tables of the pocoMC model ladder of 39633332836764152.
 
-QUESTION: what do C3K ER continuum fits give for the two outliers that repeat in other DR1 spectra
-(2026-11-01_repeats92), and where do the max-likelihood models miss the data?
-HYPOTHESIS: none registered.
-INPUTS: <TARGETID>/poco_neff1024/pmc_final.state and <TARGETID>_poco_maxl.npz (predict.py), the
-model of fit.py, the KC13 attenuation curve.
-SEED: 0, for 20000 prior draws and 2000 sSFR draws.
-COMMAND: ``uv run --no-sync python experiments/2026-11-01_poco_repeats/analysis.py --tid <TARGETID>``.
-RESULT: 2026-11-02, six fits (25, 40, 78, 71, 75, 79). Max-likelihood chi2/N 0.989 to 1.086,
-logzsol -0.41 to +0.09, afe +0.01 to +0.36; dust_index, sigma_dyn, tau_eq, tau_dyn at prior bounds.
-Assumptions: continuum-only C3K ER model, SV3 bright DR1 coadd, the #14 SFH hyperparameter priors.
-FIGURES: results/2026-11-01_poco_repeats/<TARGETID>/ posterior.txt, prior_edges.txt, best_fit.png,
-corner.png, corner_stars_dust.png, corner_sfh.png, corner_all_ssfr.png.
+QUESTION: how do the fit and the posterior change along the ladder of fit.py?
+HYPOTHESIS: none fixed. Steps 2 and 3 share pixels and compare by chi2 and log Z.
+INPUTS: step<step>/{fit.h5,predict.npz,pmc_final.state} of fit.py, the DR10 cutout, mist2_zh.txt of
+mist2_zh.py, and the masses and dispersions of FastSpecFit v4.0 and Li+26 in data/.
+SEED: none here (posterior draws in fit.py predict, seed 0).
+COMMAND: ``SPS_HOME=<fsps> uv run --no-sync python experiments/2026-11-01_poco_repeats/analysis.py``.
+RESULT: pending the rerun on the spectrum corrected for Milky Way dust.
+Assumptions: step 4 fits the recoadd, so it differs from step 3 in the data too.
+FIGURES: ladder.png, corners_case2.{pdf,png}, and the tables ladder_table.txt and corner_summary.txt.
 """
 
 # %%
-import argparse
-
-import astropy.units as u
-import corner
-import fit
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.signal import medfilt
+from astropy.io import fits
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+from scipy.interpolate import RegularGridInterpolator
+from scipy.stats import norm
 
-from hubersed.conversion import to_flambda
-from hubersed.fitting.map_fits import sfh_from_theta
+from hubersed.fitting.pocomc_fits import load_fit
+from hubersed.io.desi import load_spectrum
+from hubersed.paths import PATHS
+from hubersed.plotting.corners import corner_figure, drop_edge_ticks, mark_value, ssfr_inset
+from hubersed.plotting.spectra import ABSORPTION_LINES, LADDER_COLOURS, add_cutout, ladder_figure
 from hubersed.plotting.style import use_apj_style
 
-N_PRIOR = 20000
-CORNER = ["dust2", "dust_index", "A_V", "E(B-V)", "logzsol", "afe"]
-TABLE = [
-    "dust2", "dust_index", "dust_ratio", "A_V", "E(B-V)", "logzsol", "afe", "logmass",
-    "sigma_smooth", "sigma_reg", "tau_eq", "sigma_dyn", "tau_dyn",
-] + [f"logsfr_ratios_{i}" for i in range(1, 10)]  # fmt: skip
-RED = "#b2182b"
+TID = 39633332836764152
+RES = PATHS["RESULTS"] / "2026-11-01_poco_repeats"
+OUT = RES / str(TID)
+LABELS = {
+    1: "1 MILES",
+    2: "2 C3K ER + R matrix",
+    3: "3 C3K ER + R matrix + afe",
+    4: "4 as 3, recoadd",
+}
+COLOURS = [LADDER_COLOURS[i] for i in (0, 2, 3, 4)]  # each role has its case 1 colour
+NAMES = {
+    "logmass_surv": r"$\log M_\star/M_\odot$",
+    "logz_zsun": r"$\log Z_\star/Z_\odot$",
+    "sigma_smooth": r"$\sigma_\star$ [km s$^{-1}$]",
+    "t50": r"$t_{50}$ [Gyr]",
+    "dust2": r"$\tau_2$",
+    "dust_index": r"$n$",
+}
+use_apj_style()
+z = float(load_spectrum(TID).redshift.value)
+pred, logz, draws, ssfr = zip(*(load_fit(OUT / f"step{s}") for s in LABELS), strict=True)
 
+# log Z/Zsun of the MIST2 grid at [Fe/H] = logzsol and [alpha/Fe]
+mist = np.loadtxt(RES / "mist2_zh.txt", skiprows=1, comments="[")
+feh, afe = np.unique(mist[:, 0]), np.unique(mist[:, 1])
+grid = np.log10(mist[:, 3]).reshape(feh.size, afe.size)  # sorted by [Fe/H], then [alpha/Fe]
+mist_logz = RegularGridInterpolator((feh, afe), grid - grid[feh == 0, afe == 0])
+for d in draws:
+    alpha = d["afe"] if "afe" in d.colnames else np.zeros(len(d))
+    d["logz_zsun"] = mist_logz(np.column_stack([d["logzsol"], alpha]))
 
-def kc13_curve(lam, delta):
-    """Return the FSPS dust_type 4 curve, tau(lam) / tau_V, for rest ``lam`` in A."""
-    lam = np.asarray(lam, float)
-    delta = np.atleast_1d(np.asarray(delta, float))[:, None]
-    x = 1e4 / lam
-    blue = 1.17 * (-2.156 + 1.509 * x - 0.198 * x**2 + 0.011 * x**3) + 1.78
-    red = 1.17 * (-1.857 + 1.04 * x) + 1.78
-    cal = np.clip(np.where(lam < 6300.0, blue, red) / 0.44 / 4.05, 0.0, None)
-    eb = 0.85 - 1.9 * delta
-    drude = eb * (lam * 350.0) ** 2 / ((lam**2 - 2175.0**2) ** 2 + (lam * 350.0) ** 2)
-    return (cal + drude / 4.05) * (lam / 5500.0) ** delta
+# %% model ladder
+steps = [
+    {k: p[k] for k in ("wave", "flux", "unc", "mask")}
+    | {"z": z, "model": p["spec_ml"], "color": colour, "label": label}
+    for p, colour, label in zip(pred, COLOURS, LABELS.values(), strict=True)
+]
+fig, ax = ladder_figure(steps, ABSORPTION_LINES)
+add_cutout(ax[0], plt.imread(RES / "cutouts" / f"{TID}.jpg"))
+fig.savefig(OUT / "ladder.png", dpi=150, bbox_inches="tight")
 
+# %% tables: log Z and chi2, median [16, 84] of every parameter
+rows = ["step | log Z | ML chi2 / n_pix"]
+for label, (value, err), p in zip(LABELS.values(), logz, pred, strict=True):
+    rows.append(f"{label} | {value:.2f} +- {err:.2f} | {p['chi2_ml']:.1f} / {p['n_pix']}")
+(OUT / "ladder_table.txt").write_text("\n".join(rows) + "\n")
 
-def attenuation(lam, dust2, delta):
-    """Return A_lambda in mag, shape (len(dust2), len(lam)), for diffuse depth ``dust2``."""
-    dust2 = np.atleast_1d(np.asarray(dust2, float))[:, None]
-    return 2.5 * np.log10(np.e) * dust2 * kc13_curve(lam, delta)
+rows = ["quantity | " + " | ".join(LABELS.values()) + "  (median [16, 84])"]
+for name in dict.fromkeys(n for d in draws for n in d.colnames):
+    q = [np.percentile(d[name], (50, 16, 84)) if name in d.colnames else None for d in draws]
+    cells = ("-" if x is None else "{:.3f} [{:.3f}, {:.3f}]".format(*x) for x in q)
+    rows.append(f"{name} | " + " | ".join(cells))
+(OUT / "corner_summary.txt").write_text("\n".join(rows) + "\n")
 
+# %% catalogue mass and dispersion; the h convention of the FastSpecFit mass is unresolved
+fsf = fits.getdata(PATHS["DATA"] / "fastspecfit_v4.0/fastspec-iron-sv3-bright.fits", "SPECPHOT")
+fsf = fsf[fsf["TARGETID"] == TID][0]
+with fits.open(PATHS["DATA"] / "LI26_VAC" / "BGS_catalog.fits", memmap=True) as h:
+    li26 = h["FIT_RES"].data[h["ZCAT"].data["TARGETID"] == TID][0]
+    li26 = {"logmass_surv": np.log10(np.ravel(li26["M"])[0]), "sigma_smooth": li26["vd"][0]}
 
-def wquantile(x, w, q):
-    """Return the weighted quantiles ``q`` of ``x``."""
-    order = np.argsort(x)
-    cdf = (np.cumsum(w[order]) - 0.5 * w[order]) / np.sum(w)
-    return np.interp(q, cdf, x[order])
+# %% corner
+plt.rcParams.update({"xtick.labelsize": 12, "ytick.labelsize": 12})
+fig, axes = corner_figure(
+    draws,
+    NAMES,
+    COLOURS,
+    margins=(0.95, 1.0, 0.9),
+    tails={"t50": 0.05},
+    include={name: [value] for name, value in li26.items()},
+)
+drop_edge_ticks(axes)
+names = list(NAMES)
+for name, value in li26.items():
+    mark_value(axes, names.index(name), value, color="k", ls="-.", lw=0.8)
 
+panel = axes[2, 2]  # FastSpecFit sigma_* as a Gaussian, binned as the draws
+edges = np.linspace(*panel.get_xlim(), 31)
+gauss = norm(fsf["VDISP"], fsf["VDISP_IVAR"] ** -0.5)
+panel.stairs(np.diff(gauss.cdf(edges)), edges, color="k", ls="--", lw=0.8)
+panel.set_ylim(0, max(panel.get_ylim()[1], 1.05 * np.diff(gauss.cdf(edges)).max()))
 
-def columns(model, theta):
-    """Return a dict of named columns, with A_V and E(B-V) added."""
-    labels = list(model.theta_labels())
-    cols = {k: theta[:, i] for i, k in enumerate(labels)}
-    ab, av = attenuation([4400.0, 5500.0], cols["dust2"], cols["dust_index"]).T
-    cols["A_V"], cols["E(B-V)"] = av, ab - av
-    return cols
-
-
-def main(tid):
-    """Write the table, prior edges, corners and best fit of one target."""
-    out = fit.OUT / str(tid)
-    d = np.load(out / f"{tid}_poco_maxl.npz")
-    model = fit.make_model(float(d["z"]), "dr1")
-    s = fit.load_run(tid, "dr1")
-    usamp, w, logl, _ = s.posterior()
-    w = w / w.sum()
-    ess = 1.0 / np.sum(w**2)
-    logz, logz_err = s.evidence()
-    theta_post = np.array([model.prior_transform(x) for x in usamp])
-    post = columns(model, theta_post)
-    rng = np.random.default_rng(0)
-    prior = columns(model, np.array([model.prior_transform(x)
-                                     for x in rng.uniform(size=(N_PRIOR, model.ndim))]))  # fmt: skip
-
-    def prior_range(name):
-        if name in model.config_dict:
-            lo, hi = np.ravel(model.config_dict[name]["prior"].range)[:2]
-            return float(lo), float(hi)
-        return float(prior[name].min()), float(prior[name].max())
-
-    # table
-    q = np.array([0.025, 0.16, 0.5, 0.84, 0.975])
-    lines = [f"{tid}: {len(w)} samples, ESS {ess:.0f}, log Z {logz:.3f} +- {logz_err:.3f}, "
-             f"max lnlike {logl.max():.3f}", "",
-             f"{'parameter':>16} {'prior lo':>9} {'prior hi':>9} " + " ".join(
-                 f"{'q' + format(100 * x, 'g'):>9}" for x in q)]  # fmt: skip
-    for p in TABLE:
-        lo, hi = prior_range(p)
-        lines.append(
-            f"{p:>16} {lo:9.3f} {hi:9.3f} "
-            + " ".join(f"{v:9.4f}" for v in wquantile(post[p], w, q))
-        )
-    (out / "posterior.txt").write_text("\n".join(lines) + "\n")
-    print("\n".join(lines))
-
-    # prior edges
-    labels = list(model.theta_labels())
-    names = [p for p in labels if not p.startswith("logsfr_ratios")]
-    edge = [f"{'parameter':>16} {'prior lo':>9} {'prior hi':>9} {'q0.5%':>9} {'median':>9} "
-            f"{'q99.5%':>9} {'lo dist':>7} {'hi dist':>7}"]  # fmt: skip
-    for p in names:
-        lo, hi = prior_range(p)
-        a, m, b = wquantile(post[p], w, np.array([0.005, 0.5, 0.995]))
-        edge.append(f"{p:>16} {lo:9.3g} {hi:9.3g} {a:9.4g} {m:9.4g} {b:9.4g} "
-                    f"{(a - lo) / (hi - lo):7.3f} {(hi - b) / (hi - lo):7.3f}")  # fmt: skip
-    edge += [
-        "",
-        "dist = distance of the 0.5% or 99.5% quantile to the bound, in units of prior width.",
-    ]
-    (out / "prior_edges.txt").write_text("\n".join(edge) + "\n")
-
-    # corners, in the style of the 10-31 dark fit
-    use_apj_style()
-
-    def axis_range(x, qq=(0.001, 0.999), pad=0.05):
-        lo, hi = wquantile(x, w, np.array(qq))
-        d = (hi - lo) * pad or 1e-3
-        return (lo - d, hi + d)
-
-    def red_corner(cols, path, inset=False):
-        k = len(cols)
-        fig = plt.figure(figsize=(2.8 * k, 2.8 * k))
-        corner.corner(np.column_stack([post[p] for p in cols]), weights=w, fig=fig, labels=cols,
-                      color=RED, range=[axis_range(post[p]) for p in cols], plot_datapoints=False,
-                      fill_contours=True, smooth=1.0, bins=30, levels=(0.393, 0.865),
-                      quantiles=[0.16, 0.5, 0.84], show_titles=True, title_fmt=".3f", max_n_ticks=3,
-                      label_kwargs={"fontsize": 34}, title_kwargs={"fontsize": 30}, labelpad=0.3,
-                      hist_kwargs={"color": RED, "lw": 2})  # fmt: skip
-        axes = np.array(fig.axes).reshape(k, k)
-        for j, p in enumerate(cols):
-            if p not in model.config_dict:
-                continue
-            for e in prior_range(p):
-                if axes[j, j].get_xlim()[0] <= e <= axes[j, j].get_xlim()[1]:
-                    axes[j, j].axvline(e, color="k", ls="--", lw=2)
-        for ax in axes.ravel():
-            ax.tick_params(labelsize=22)
-        for ax in axes[-1]:
-            ax.xaxis.label.set_rotation(35)
-            ax.xaxis.label.set_ha("right")
-        for ax in axes[:, 0]:
-            ax.yaxis.label.set_rotation(55)
-            ax.yaxis.label.set_va("top")
-        if inset:
-            r = np.random.default_rng(0)
-            sfhs = [sfh_from_theta(model, theta_post[i]) for i in r.choice(len(w), size=2000, p=w)]
-            edges = sfhs[0]["edges_gyr"]
-            lo16, med50, hi84 = np.percentile([sf["ssfr"] for sf in sfhs], [16, 50, 84], axis=0)
-            ax = fig.add_axes([0.53, 0.62, 0.44, 0.33])
-            ax.stairs(hi84, edges, baseline=lo16, fill=True, color=RED, alpha=0.35, lw=0,
-                      label=r"16--84\%")  # fmt: skip
-            ax.stairs(med50, edges, color=RED, lw=3, label="median")
-            ax.set_xscale("log")
-            ax.set_yscale("log")
-            ax.set_xlabel("lookback time [Gyr]", fontsize=44)
-            ax.set_ylabel(r"sSFR [yr$^{-1}$]", fontsize=44)
-            ax.tick_params(labelsize=34)
-            ax.legend(frameon=False, fontsize=38, loc="lower left")
-            ax.set_title(f"{tid}, pocoMC C3K ER", fontsize=46)
-        fig.savefig(path, dpi=60, bbox_inches="tight")
-        plt.close(fig)
-        print(f"wrote {path}")
-
-    red_corner(CORNER, out / "corner.png")
-    red_corner(["logzsol", "afe", "logmass", "dust2", "dust_ratio", "dust_index", "sigma_smooth",
-                "sigma_reg", "tau_eq", "sigma_dyn", "tau_dyn"], out / "corner_stars_dust.png")  # fmt: skip
-    red_corner([f"logsfr_ratios_{i}" for i in range(1, 10)], out / "corner_sfh.png")
-    red_corner(names, out / "corner_all_ssfr.png", inset=True)
-
-    # data with the max-likelihood model, then chi
-    g = d["good"]
-    rest = d["wave"] / (1 + float(d["z"]))
-
-    def flam(x):
-        return to_flambda(np.asarray(d["wave"], float) * u.AA, np.asarray(x, float) * u.mgy).value
-
-    data = flam(d["flux"])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        chi = np.where(g, (d["flux"] - d["sp_best"]) / d["unc"], np.nan)
-    med = np.full(data.size, np.nan)
-    med[g] = medfilt(data[g], 9)
-    fig, ax = plt.subplots(2, 1, figsize=(16, 7), sharex=True,
-                           gridspec_kw={"height_ratios": [3, 1], "hspace": 0.06})  # fmt: skip
-    ax[0].plot(
-        rest, np.where(g, data, np.nan), color="0.75", lw=0.5, label="DESI SV3 bright (DR1 coadd)"
-    )
-    ax[0].plot(rest, med, color="k", lw=0.8, label="median filter, 9 pixels")
-    ax[0].plot(rest, np.where(g, flam(d["sp_best"]), np.nan), color=RED, lw=0.8,
-               label="C3K ER pocoMC max-likelihood")  # fmt: skip
-    ax[1].plot(rest, chi, color=RED, lw=0.5)
-    for h in (-2, 2):
-        ax[1].axhline(h, color="0.3", ls="--", lw=1)
-    ax[1].axhline(0, color="0.3", lw=0.6)
-    ax[1].set_ylim(-5, 5)
-    ax[1].set_ylabel(r"$\chi$", fontsize=14)
-    ax[0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ erg s$^{-1}$ cm$^{-2}$ $\AA^{-1}$]", fontsize=14)
-    ax[0].set_title(f"{tid}  z {float(d['z']):.4f}", fontsize=14)
-    ax[0].legend(frameon=False, fontsize=12, loc="upper right")
-    ax[-1].set_xlabel(r"rest wavelength [$\AA$]", fontsize=14)
-    fig.savefig(out / "best_fit.png", dpi=130, bbox_inches="tight")
-    plt.close(fig)
-    c = chi[g]
-    print(f"max-likelihood: chi2 {np.sum(c**2):.1f} on {g.sum()} px, chi2/N {np.mean(c**2):.3f}; "
-          f"wrote {out / 'best_fit.png'}")  # fmt: skip
-
-
-if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--tid", type=int, required=True)
-    main(ap.parse_args().tid)
+ssfr_inset(fig, axes, ((0, 2), (1, 5)), ssfr, COLOURS, pad=(0.8, 0.6))
+patches = [Patch(color=c, label=n) for c, n in zip(COLOURS, LABELS.values(), strict=True)]
+lines = [Line2D([], [], color="k", ls=ls, lw=0.8, label=n)
+         for n, ls in (("FastSpecFit", "--"), ("Li+26", "-."))]  # fmt: skip
+handles = [*patches[0::2], lines[0], *patches[1::2], lines[1]]
+fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0), ncol=2,
+           frameon=False, fontsize=12)  # fmt: skip
+for ext in ("pdf", "png"):
+    fig.savefig(OUT / f"corners_case2.{ext}", dpi=200, bbox_inches="tight", pad_inches=0.02)

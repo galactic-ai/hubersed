@@ -79,7 +79,7 @@ TARGETS = {
         },
     ),
     # the six poco_repeats targets of #17; z of the SV3 redrock fit (spender chunk), exposures from
-    # EXP_FIBERMAP of the DR1 coadd (2026-11-01_poco_repeats/recoadd_exposures.txt)
+    # EXP_FIBERMAP of the DR1 coadd
     39627836721463943: dict(
         z=0.43732482194900535,
         healpix=25977,

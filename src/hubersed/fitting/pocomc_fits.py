@@ -8,11 +8,14 @@ import multiprocessing as mp
 import os
 from functools import partial
 
+import dill
 import numpy as np
+from astropy.table import Table
 from jax._src.xla_bridge import backends_are_initialized
 from prospect.fitting import fit_model
 from prospect.io.read_results import results_from
 from prospect.io.write_results import write_hdf5
+from prospect.plotting.sfh import nonpar_recent_sfr, ratios_to_sfrs, sfh_to_cmf
 
 from hubersed.fitting.node_pool import NodePool, serve
 from hubersed.mocks import seds
@@ -95,6 +98,48 @@ def predict(build, h5, pool):
         draws=draws,
         mfrac=mfrac[1:],
     )
+
+
+def load_fit(folder):
+    """Return the results of one finished fit from the files of ``run`` and ``predict``.
+
+    Parameters
+    ----------
+    folder : pathlib.Path
+        Holds fit.h5, pmc_final.state and predict.npz.
+
+    Returns
+    -------
+    pred : dict
+        The arrays of predict.npz.
+    logz : tuple of float
+        The log evidence and its error.
+    draws : astropy.table.Table
+        The free parameters of the 1000 draws of ``predict``, with the log surviving mass
+        (``logmass_surv``), the lookback time of half the formed mass in Gyr (``t50``) and the log
+        sSFR in 1/yr over 10 Myr (``log_ssfr10``).
+    ssfr : tuple of np.ndarray
+        The age bin edges in Gyr, and the sSFR in 1/yr of every draw and bin.
+    """
+    pred = dict(np.load(folder / "predict.npz", allow_pickle=True))
+    state = dill.loads((folder / "pmc_final.state").read_bytes())
+    res, _, _ = results_from(str(folder / "fit.h5"))
+
+    chain = res["unstructured_chain"][pred["draws"]]
+    draws = Table(chain, names=pred["labels"].tolist())
+    ratios = chain[:, [name.startswith("logsfr_ratios") for name in draws.colnames]]
+    draws["logmass_surv"] = draws["logmass"] + np.log10(pred["mfrac"])
+
+    # the SFR is constant inside an age bin, as in FastStepBasis
+    logmass, agebins = draws["logmass"].data, np.array(res["model_params"]["agebins"])
+    sfr = np.array([ratios_to_sfrs(m, r, agebins) for m, r in zip(logmass, ratios, strict=True)])
+    ages, cmf = sfh_to_cmf(sfr, agebins)
+    draws["t50"] = [np.interp(0.5, c[::-1], ages[::-1]) for c in cmf]
+    sfr10 = nonpar_recent_sfr(logmass, ratios, agebins, sfr_period=0.01)
+    draws["log_ssfr10"] = np.log10(sfr10) - draws["logmass_surv"]
+    edges = 10 ** np.append(agebins[:, 0], agebins[-1, 1]) / 1e9
+    ssfr = sfr / 10 ** draws["logmass_surv"].data[:, None]
+    return pred, (float(state["logz"]), float(state["logz_err"])), draws, (edges, ssfr)
 
 
 def add_worker_options(parser):

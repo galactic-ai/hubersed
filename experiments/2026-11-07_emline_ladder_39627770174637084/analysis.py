@@ -2,8 +2,8 @@
 
 QUESTION: how do the fit and the posterior change along the ladder of fit.py?
 HYPOTHESIS: none fixed. Steps 3 and 4 share pixels and compare by chi2 and log Z.
-INPUTS: step<step>/{fit.h5,predict.npz,pmc_final.state} of fit.py, the cutout of
-2026-11-01_poco_repeats/ladder_plot.py and the MIST2 metallicities of its mist2_zh.py.
+INPUTS: step<step>/{fit.h5,predict.npz,pmc_final.state} of fit.py, the DR10 cutout and the MIST2
+metallicities of 2026-11-01_poco_repeats/mist2_zh.py.
 SEED: none here (posterior draws in fit.py predict, seed 0).
 COMMAND: ``SPS_HOME=<fsps> uv run --no-sync python
 experiments/2026-11-07_emline_ladder_39627770174637084/analysis.py``.
@@ -15,15 +15,12 @@ and 6.
 """
 
 # %%
-import dill
 import matplotlib.pyplot as plt
 import numpy as np
-from astropy.table import Table
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from prospect.io.read_results import results_from
-from prospect.plotting.sfh import nonpar_recent_sfr, ratios_to_sfrs, sfh_to_cmf
 
+from hubersed.fitting.pocomc_fits import load_fit
 from hubersed.io.desi import load_spectrum
 from hubersed.mocks.priors import ubersed_params
 from hubersed.paths import PATHS
@@ -70,35 +67,12 @@ mist = np.loadtxt(PATHS["RESULTS"] / "2026-11-01_poco_repeats" / "mist2_zh.txt",
                   comments="[")  # fmt: skip
 feh, zmet = mist[mist[:, 1] == 0][:, [0, 3]].T  # no step frees [alpha/Fe]
 
-
-def load_step(step):
-    """Return the prediction, log Z, posterior draws and sSFR history of ``step``."""
-    d = OUT / f"step{step}"
-    pred = dict(np.load(d / "predict.npz", allow_pickle=True))
-    state = dill.loads((d / "pmc_final.state").read_bytes())
-    res, _, _ = results_from(str(d / "fit.h5"))
-
-    chain = res["unstructured_chain"][pred["draws"]]
-    draws = Table(chain, names=pred["labels"].tolist())
-    ratios = chain[:, [name.startswith("logsfr_ratios") for name in draws.colnames]]
-    draws["logz_zsun"] = np.interp(draws["logzsol"], feh, np.log10(zmet / zmet[feh == 0]))
-    draws["logmass_surv"] = draws["logmass"] + np.log10(pred["mfrac"])
-
-    # the SFR is constant inside an age bin, as in FastStepBasis
-    logmass, agebins = draws["logmass"].data, np.array(res["model_params"]["agebins"])
-    sfr = np.array([ratios_to_sfrs(m, r, agebins) for m, r in zip(logmass, ratios, strict=True)])
-    ages, cmf = sfh_to_cmf(sfr, agebins)
-    draws["t50"] = [np.interp(0.5, c[::-1], ages[::-1]) for c in cmf]
-    sfr10 = nonpar_recent_sfr(logmass, ratios, agebins, sfr_period=0.01)
-    draws["log_ssfr10"] = np.log10(sfr10) - draws["logmass_surv"]
-    edges = 10 ** np.append(agebins[:, 0], agebins[-1, 1]) / 1e9
-    ssfr = sfr / 10 ** draws["logmass_surv"].data[:, None]
-    return pred, (float(state["logz"]), float(state["logz_err"])), draws, (edges, ssfr)
-
-
 pred, logz, draws, ssfr = (
-    dict(zip(LABELS, x, strict=True)) for x in zip(*map(load_step, LABELS), strict=True)
+    dict(zip(LABELS, x, strict=True))
+    for x in zip(*(load_fit(OUT / f"step{s}") for s in LABELS), strict=True)
 )
+for d in draws.values():
+    d["logz_zsun"] = np.interp(d["logzsol"], feh, np.log10(zmet / zmet[feh == 0]))
 
 # %% model ladder, and line windows of the steps fitted to the DR1 coadd
 steps = {
