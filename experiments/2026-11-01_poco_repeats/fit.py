@@ -1,8 +1,9 @@
 """pocoMC fits of the continuum outliers of targets.txt, one model ladder step at a time (#17).
 
 Step dr1 is C3K ER with free afe on the DR1 coadd and its resolution matrix. Step afe0 fixes afe at 0
-and recoadd fits the SV3 recoadd. The steps miles, c3k_hr and c3k_hr_afe use the data code of
-2026-10-08_continuum_outlier. Prospector runs pocoMC. The workers of the node share one set of SSPs.
+and recoadd fits the SV3 recoadd. The steps miles, c3k_hr and c3k_hr_afe fit the data of
+hubersed.fitting.library_ladder. Prospector runs pocoMC. The workers of the node share one set of
+SSPs.
 
 COMMAND: from the repository root, on one node with the step's python-fsps build on PYTHONPATH,
 ``SPS_HOME=<fsps> .venv/bin/python experiments/2026-11-01_poco_repeats/fit.py --tid <TARGETID>
@@ -13,7 +14,6 @@ dr1 without the <step> folder.
 """
 
 import argparse
-import importlib.util
 import sys
 import types
 from functools import cache, partial
@@ -23,17 +23,22 @@ import dill
 import fsps
 import numpy as np
 import pocomc as pc
+from prospect.models.priors import LogUniform, TopHat
+from prospect.models.sedmodel import HyperSpecModel
 from prospect.observation import ResolutionMatrixSpectrum
 
 from hubersed.conversion import DESI_FLAM, ivar_to_maggies, to_maggies
+from hubersed.fitting import library_ladder
 from hubersed.fitting.pocomc_fits import add_worker_options, run, run_on_workers
 from hubersed.io.desi import load_resolution_npz, load_spectrum
 from hubersed.mocks import seds
 from hubersed.paths import PATHS
+from hubersed.sps.config import build_continuum_model
 from hubersed.sps.parameter_file import WAVE_OBS, build_sps
+from hubersed.sps.utils import universe_age_gyr
 
 OUT = PATHS["RESULTS"] / "2026-11-01_poco_repeats"
-STEPS = {  # stellar library, and afe as the 2026-10-08 make_model takes it
+STEPS = {  # stellar library, and whether afe is absent, zero or free
     "miles": ("miles", "none"),
     "c3k_hr": ("c3k_hr", "zero"),
     "c3k_hr_afe": ("c3k_hr", "free"),
@@ -41,12 +46,6 @@ STEPS = {  # stellar library, and afe as the 2026-10-08 make_model takes it
     "dr1": ("c3k_er", "free"),
     "recoadd": ("c3k_er", "free"),
 }
-
-_spec = importlib.util.spec_from_file_location(
-    "fit_1008", PATHS["ROOT"] / "experiments" / "2026-10-08_continuum_outlier" / "fit.py"
-)
-fit_1008 = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(fit_1008)
 
 
 def run_folder(tid, step):
@@ -86,7 +85,18 @@ def load_data(tid, step):
 
 def make_model(z, step):
     """Return the stellar continuum model of ``step`` at redshift ``z``."""
-    return fit_1008.make_model(z, nebular=False, afe=STEPS[step][1])
+    _, params = build_continuum_model(z)
+    params["add_neb_emission"] = dict(N=1, isfree=False, init=False)
+    params["tau_in"].update(isfree=False, init=universe_age_gyr(z))
+    params["sigma_reg"].update(isfree=True, prior=LogUniform(mini=0.1, maxi=3.0))
+    params["tau_eq"].update(isfree=True, init=0.1, prior=LogUniform(mini=0.01, maxi=1.0))
+    params["sigma_dyn"].update(isfree=True, init=0.05, prior=LogUniform(mini=0.01, maxi=1.0))
+    params["tau_dyn"].update(isfree=True, init=0.005, prior=LogUniform(mini=0.001, maxi=0.02))
+    afe = STEPS[step][1]
+    if afe != "none":  # logzsol is then [Fe/H], not [Z/H]
+        prior = TopHat(mini=-0.2, maxi=0.6)
+        params["afe"] = dict(N=1, isfree=afe == "free", init=0.0, prior=prior)
+    return HyperSpecModel(params)
 
 
 @cache
@@ -94,11 +104,9 @@ def build(tid, step):
     """Return ([observation], model, source) of one fit. Each process builds it once."""
     lib = STEPS[step][0]
     if lib != "c3k_er":
-        degrade = lib == "c3k_hr"
-        window = "full" if degrade else "miles"
-        z, flux, unc, good, target_kms = fit_1008.load_data(tid, lib, window, degrade)
-        sps = fit_1008.make_sps(nebular=False, degrade=degrade)
-        obs = fit_1008.make_obs(z, flux, unc, good, target_kms, sps)
+        z, flux, unc, good, res = library_ladder.load_data(tid, lib)
+        sps = library_ladder.make_sps(lib, nebular=False)
+        obs = library_ladder.make_obs(z, flux, unc, good, res, sps)
     else:
         z, flux, unc, good, r = load_data(tid, step)
         sps = build_sps(zero_library_resolution=False)

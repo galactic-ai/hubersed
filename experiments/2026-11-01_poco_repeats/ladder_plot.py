@@ -1,8 +1,7 @@
 """Model ladder of one poco_repeats target, with its SV3 recoadd, recoadd fit and chi of the four paper steps.
 
-As 2026-10-08_continuum_outlier/spectrum_ladder_recoadd.py for 39627757533007793, with pocoMC
-max-likelihood models in place of the nautilus and MAP ones, and ticks at the absorption features
-that quiescent-galaxy papers mark most often. Steps that have not been run are left out.
+The models are the pocoMC max-likelihood ones. Ticks mark the absorption features that
+quiescent-galaxy papers mark most often. Steps that have not been run are left out.
 COMMAND: ``uv run --no-sync python experiments/2026-11-01_poco_repeats/ladder_plot.py --tid <TARGETID>``.
 OUTPUT: results/2026-11-01_poco_repeats/<TARGETID>/ladder.png.
 """

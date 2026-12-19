@@ -13,7 +13,6 @@ predict.npz).
 """
 
 import argparse
-import importlib.util
 from functools import cache, partial
 
 import astropy.units as u
@@ -23,6 +22,7 @@ from prospect.models.sedmodel import HyperSpecModel
 from prospect.observation import ResolutionMatrixSpectrum
 
 from hubersed.conversion import ivar_to_maggies, to_maggies
+from hubersed.fitting import library_ladder
 from hubersed.fitting.map_fits import LSF
 from hubersed.fitting.pocomc_fits import add_worker_options, predict, run, run_on_workers
 from hubersed.io.desi import load_resolution_npz, load_spectrum
@@ -57,21 +57,17 @@ def make_params(z, floor):
 
 
 def build_library_step(step):
-    """Return ([observation], model, source) of step 1 or 2 with the 2026-10-08 data code."""
-    path = PATHS["ROOT"] / "experiments" / "2026-10-08_continuum_outlier" / "fit.py"
-    spec = importlib.util.spec_from_file_location("fit_1008", path)
-    old = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(old)
-    lib, window = {1: ("miles", "miles"), 2: ("c3k_hr", "full")}[step]
-    sps = old.make_sps(nebular=True, degrade=step == 2)
+    """Return ([observation], model, source) of step 1 or 2 with MILES or C3K HR."""
+    lib = {1: "miles", 2: "c3k_hr"}[step]
+    sps = library_ladder.make_sps(lib, nebular=True)
     assert sps.ssp.libraries[1] == lib.encode(), sps.ssp.libraries
-    z, flux, unc, good, target_kms = old.load_data(TID, lib, window, degrade=step == 2)
+    z, flux, unc, good, res = library_ladder.load_data(TID, lib)
     if step == 1:
         params = make_params(z, floor=10.0)
     else:
-        params = make_params(z, library_sigma_floor(sps, *old.TARGETS[lib]["window"]))
+        params = make_params(z, library_sigma_floor(sps, *library_ladder.C3K_HR["window"]))
         params["afe"] = dict(N=1, isfree=False, init=0.0)
-    obs = old.make_obs(z, np.where(good, flux, 0.0), unc, good, target_kms, sps)
+    obs = library_ladder.make_obs(z, np.where(good, flux, 0.0), unc, good, res, sps)
     return obs, HyperSpecModel(params), sps
 
 
