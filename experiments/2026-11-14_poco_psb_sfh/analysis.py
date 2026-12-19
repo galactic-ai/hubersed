@@ -6,24 +6,20 @@ HYPOTHESIS: none registered. Good fits under both mean rarity or data; bad under
 mean the SFH prior cannot reach them; bad under both mean model failure.
 INPUTS: results/2026-11-14_poco_psb_sfh/<TID>/<model>/{fit.h5, maxl.npz} (fit.py, predict.py).
 SEED: 0 (posterior draws).
-COMMAND: ``PYTHONPATH=experiments/2026-10-15_broadline_free_amplitude uv run --no-sync python
-experiments/2026-11-14_poco_psb_sfh/analysis.py``.
+COMMAND: ``uv run --no-sync python experiments/2026-11-14_poco_psb_sfh/analysis.py``.
 RESULT: 2026-11-14, fits.txt. Both fit 22, 51, 69 well (chi2/N 0.994-1.098), ln Z(B) - ln Z(A) 3.98
 +- 1.01, 0.43 +- 0.71, -0.05 +- 0.49, so their flags are rarity or data. 99 fits with Cue (1.031).
-2026-11-20: model L chi2/N of gallery105 28, 34, 80, 25, 64 is 1.486, 1.426, 1.417, 1.091, 1.107;
-L_recoadd 1.299, 1.159, 1.244, 1.059, 1.091 (ln Z not compared, different data).
 Assumptions: continuum-only C3K ER, no line mask, SV3 DR1 coadd, B's cut prior; 51 has a Gaia match.
 FIGURES: results/2026-11-14_poco_psb_sfh/ <TID>/<model>/best_fit.png, sfh.png, sfh_99.png,
-corner_99_AC.png, corner_99_AC_AC0.png, fit_<nn>_<model>.png. For L, sfh_em5.png. For L and
-L_recoadd, fit_<nn>_<model>.png, windows_<nn>_<model>.png, corner_<nn>_<model>_{stars_dust,gas,all_ssfr}.png.
+corner_99_AC.png, corner_99_AC_AC0.png, fit_<nn>_<model>.png.
 """
 
 # %%
 import importlib.util
-import sys
 from pathlib import Path
 
 import astropy.units as u
+import fit
 import h5py
 import matplotlib.pyplot as plt
 import numpy as np
@@ -33,39 +29,18 @@ from hubersed.conversion import to_flambda
 from hubersed.plotting.style import use_apj_style
 
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("fitpsb", HERE / "fit.py")
-fit = importlib.util.module_from_spec(_spec)
-sys.modules["fitpsb"] = fit
-_spec.loader.exec_module(fit)
 OUT = fit.OUT
 NAMES = {
     "39627800440737892": "22",
     "39628454575998103": "51",
     "39633145275876182": "69",
     "39633421919584782": "99",
-    "39627818010675704": "28",
-    "39627854832472157": "34",
-    "39633318999755849": "80",
-    "39627806493117457": "25",
-    "39633127609469239": "64",
 }  # numbers from results/2026-11-13_gallery105/gallery105.tsv
-EM5 = list(NAMES)[4:]  # the emission-line outliers, models L and L_recoadd only
-PSB4 = list(NAMES)[:4]
-# all but A and B only for 99; L and L_recoadd only for the emission-line outliers
-MODELS = ("A", "B", "AC", "BC", "AC0", "AC_main", "BC_main", "L", "L_recoadd")
-L_MODELS = ("L", "L_recoadd")
-DATA_LABEL = {"sv3": "DESI DR1 SV3 coadd", "recoadd": "DESI SV3 recoadd"}
 
 
 def models_of(tid):
     """Return the models of ``tid`` with a predict.py output."""
-    return [m for m in MODELS if (OUT / tid / m / "maxl.npz").is_file()]
-
-
-def model_of(name, d):
-    """Return the fit.py model of ``name`` for maxl.npz ``d``; L models take their sigma_smooth floor."""
-    floor = float(d["sigma_floor"]) if name in L_MODELS else None
-    return fit.make_model(name, float(d["z"]), floor)
+    return [m for m in fit.MODELS if (OUT / tid / m / "maxl.npz").is_file()]
 
 
 RED = "#b2182b"
@@ -140,7 +115,7 @@ for tid, nn in NAMES.items():
             w = h["sampling/weights"][:]
             lnl = h["sampling/lnlike"][:]
         w = w / w.sum()
-        model = model_of(name, d)
+        model = fit.make_model(name, float(d["z"]))
         labels = list(model.theta_labels())
         assert labels == [str(x) for x in d["labels"]], "labels differ from predict.py"
         g = d["good"]
@@ -192,7 +167,7 @@ from scipy.stats import spearmanr  # noqa: E402
 
 deg = ["Spearman correlation of logzsol with each quantity over 2000 posterior draws (seed 0)"]
 for tid, nn in NAMES.items():
-    for name in [m for m in models_of(tid) if m not in L_MODELS]:  # PSB models only
+    for name in models_of(tid):
         folder = OUT / tid / name
         d = np.load(folder / "maxl.npz")
         with h5py.File(folder / "fit.h5", "r") as h:
@@ -230,8 +205,6 @@ STYLE = {
     "AC0": dict(color="#f4a582", ls=":", label="A + Cue, afe 0"),
     "AC_main": dict(color="#b35806", ls="-.", label="A + Cue, main coadd"),
     "BC_main": dict(color="#542788", ls="-.", label="B + Cue, main coadd"),
-    "L": dict(color=RED, label="L (stochastic + Cue + free lines)"),
-    "L_recoadd": dict(color=RED, label="L, SV3 recoadd"),
 }
 SFH_MODELS = ("A", "B", "AC", "BC")  # sfh.png; 99's Cue variants go to sfh_99.png
 
@@ -257,7 +230,7 @@ def ssfr_band(tid, name):
         theta = h["sampling/unstructured_chain"][:]
         w = h["sampling/weights"][:]
     w = w / w.sum()
-    model = model_of(name, d)
+    model = fit.make_model(name, float(d["z"]))
     idx = np.random.default_rng(0).choice(len(w), N_DRAW, p=w)
     grid = np.array([ssfr_grid(model, theta[i]) for i in idx])
     return float(d["z"]), np.nanpercentile(grid, [16, 50, 84], axis=0)
@@ -267,7 +240,7 @@ def draw(ax, tid, names):
     """Draw the sSFR bands of ``names`` for ``tid`` on ``ax``."""
     for name in names:
         z, (lo, med, hi) = ssfr_band(tid, name)
-        alpha = 0.25 if name in ("A", "B", "L") else 0.12
+        alpha = 0.25 if name in ("A", "B") else 0.12
         ax.fill_between(TGRID, lo, hi, color=STYLE[name]["color"], alpha=alpha, lw=0)
         ax.plot(TGRID, med, lw=2, **STYLE[name])
     ax.set_xscale("log")
@@ -277,7 +250,7 @@ def draw(ax, tid, names):
 
 
 fig, axes = plt.subplots(2, 2, figsize=(13, 9), sharex=True)
-for ax, tid in zip(axes.ravel(), PSB4, strict=True):
+for ax, tid in zip(axes.ravel(), NAMES, strict=True):
     names = [m for m in models_of(tid) if m in SFH_MODELS]
     draw(ax, tid, names)
     if len(names) > 2:
@@ -289,22 +262,6 @@ fig.tight_layout()
 fig.savefig(OUT / "sfh.png", dpi=120)
 plt.close(fig)
 print(f"wrote {OUT / 'sfh.png'}")
-
-# the emission-line outliers' model L, five panels of a 2 x 3 grid
-if any("L" in models_of(t) for t in EM5):
-    fig, axes = plt.subplots(2, 3, figsize=(18, 9), sharex=True)
-    for ax, tid in zip(axes.ravel(), EM5, strict=False):
-        if "L" in models_of(tid):
-            draw(ax, tid, ["L"])
-    axes[1, 2].set_axis_off()
-    axes[0, 2].tick_params(labelbottom=True)  # its lower neighbour is off
-    for ax in (axes[0, 2], axes[1, 0], axes[1, 1]):
-        ax.set_xlabel("lookback time [Gyr]", fontsize=13)
-    axes[0, 0].legend(frameon=False, fontsize=11)
-    fig.tight_layout()
-    fig.savefig(OUT / "sfh_em5.png", dpi=120)
-    plt.close(fig)
-    print(f"wrote {OUT / 'sfh_em5.png'}")
 
 # 99's Cue variants: SV3 A and B, afe fixed at 0, and the main coadd
 TID99 = "39633421919584782"
@@ -356,25 +313,19 @@ import corner  # noqa: E402
 CORNER_99 = ["afe", "dust2", "dust_index", "logzsol", "logmass", "gas_logz"]
 
 
-def posterior(name, tid=TID99):
-    """Return the model, samples and normalised weights of a fit (99 by default)."""
-    d = np.load(OUT / tid / name / "maxl.npz")
-    with h5py.File(OUT / tid / name / "fit.h5", "r") as h:
+def posterior(name):
+    """Return the model, samples and normalised weights of a fit of 99."""
+    d = np.load(OUT / TID99 / name / "maxl.npz")
+    with h5py.File(OUT / TID99 / name / "fit.h5", "r") as h:
         theta = h["sampling/unstructured_chain"][:]
         w = h["sampling/weights"][:]
-    return model_of(name, d), theta, w / w.sum()
+    return fit.make_model(name, float(d["z"])), theta, w / w.sum()
 
 
-def corner_fig(names, cols, path, colors, tid=TID99, inset=False):
-    """Draw overlaid corners of ``names`` on ``cols`` and save to ``path``.
-
-    Parameters
-    ----------
-    inset : bool
-        Add the sSFR median and 16-84% band of each fit (ssfr_band, as sfh.png) top right.
-    """
+def corner_fig(names, cols, path, colors):
+    """Draw overlaid corners of ``names`` on ``cols`` and save to ``path``."""
     fig = None
-    posts = [posterior(n, tid) for n in names]
+    posts = [posterior(n) for n in names]
     rng_ = []
     for p in cols:
         los, his = [], []
@@ -401,22 +352,7 @@ def corner_fig(names, cols, path, colors, tid=TID99, inset=False):
                 axes[j, j].axvline(e, color="k", ls="--", lw=1.5)
     for c, n in zip(colors, names, strict=True):
         axes[0, -1].plot([], [], color=c, lw=3, label=STYLE[n]["label"])
-    if inset:  # legend below the inset, as ladder_corner.py
-        fig.legend(*axes[0, -1].get_legend_handles_labels(), frameon=False, fontsize=14,
-                   loc="upper right", bbox_to_anchor=(0.98, 0.60))  # fmt: skip
-        ax = fig.add_axes([0.53, 0.66, 0.44, 0.31])
-        for n, c in zip(names, colors, strict=True):
-            _, (lo, med, hi) = ssfr_band(tid, n)
-            ax.fill_between(TGRID, lo, hi, color=c, alpha=0.25, lw=0)
-            ax.plot(TGRID, med, color=c, lw=2)
-        ax.set_xscale("log")
-        ax.set_yscale("log")
-        ax.set_xlabel("lookback time [Gyr]", fontsize=24)
-        ax.set_ylabel(r"sSFR [yr$^{-1}$]", fontsize=24)
-        ax.tick_params(labelsize=18)
-        ax.set_title(r"median and 16--84\%", fontsize=22)
-    else:
-        axes[0, -1].legend(frameon=False, fontsize=14, loc="upper right")
+    axes[0, -1].legend(frameon=False, fontsize=14, loc="upper right")
     fig.savefig(path, dpi=70, bbox_inches="tight")
     plt.close(fig)
     print(f"wrote {path}")
@@ -449,7 +385,7 @@ zh = [
     "[Z/H] = logzsol + MIST2 ([Z/H] - [Fe/H]) at (logzsol, afe); 16/50/84% of the weighted samples"
 ]
 for tid, nn in NAMES.items():
-    for name in [m for m in models_of(tid) if m not in L_MODELS]:  # PSB models only
+    for name in models_of(tid):
         d = np.load(OUT / tid / name / "maxl.npz")
         with h5py.File(OUT / tid / name / "fit.h5", "r") as h:
             theta = h["sampling/unstructured_chain"][:]
@@ -497,23 +433,6 @@ FIG_FITS = {  # (TID, model): chi panel label
     ("39627800440737892", "A"): "C3K ER + afe + R matrix, stochastic SFH (DR1 SV3 coadd)",
     ("39628454575998103", "A"): "C3K ER + afe + R matrix, stochastic SFH (DR1 SV3 coadd)",
     ("39633145275876182", "A"): "C3K ER + afe + R matrix, stochastic SFH (DR1 SV3 coadd)",
-} | {(tid, "L"): "C3K ER + R matrix, stochastic SFH + Cue + free lines (DR1 SV3 coadd)" for tid in EM5}  # fmt: skip
-FIG_FITS |= {(tid, "L_recoadd"): "C3K ER + R matrix, stochastic SFH + Cue + free lines (SV3 recoadd)"
-             for tid in EM5}  # fmt: skip
-# model L's ticks: EMLINES of 2026-11-07_emline_ladder_39627770174637084/analysis.py (rest vacuum)
-EMLINES = {  # label: (label position, tick wavelengths)
-    "[OII]": (3728.5, (3727.09, 3729.88)),
-    "[NeIII]": (3869.86, (3869.86,)),
-    r"H$\delta$": (4102.89, (4102.89,)),
-    r"H$\gamma$": (4341.69, (4341.69, 4364.44)),
-    r"H$\beta$": (4862.68, (4862.68,)),
-    "[OIII]": (4984.3, (4960.30, 5008.24)),
-    "HeI": (5877.25, (5877.25,)),
-    "[OI]": (6302.05, (6302.05,)),
-    r"H$\alpha$+[NII]": (6564.61, (6549.86, 6564.61, 6585.27)),
-    "[SII]": (6725.5, (6718.29, 6732.67)),
-    "[ArIII]": (7137.77, (7137.77,)),
-    "[OII]7325": (7327.1, (7321.94, 7332.21)),
 }
 
 
@@ -550,26 +469,18 @@ def fit_figure(tid, name, label):
     lo, hi = rest[g].min(), rest[g].max()
     ax[1].set_xlim(lo, hi)
     trans = ax[0].get_xaxis_transform()
-    if name in L_MODELS:  # the emline ladder's ticks, no index bands
-        for n, (m, ws) in EMLINES.items():
-            for w in ws:
-                ax[0].axvline(w, ymin=0.96, ymax=1.0, color="tab:blue", lw=1.2)
-            if lo < m < hi:
-                ax[0].text(m, 1.01, n, transform=trans, rotation=90, fontsize=9, ha="center",
-                           va="bottom", color="tab:blue")  # fmt: skip
-    else:
-        for k, (a, b) in enumerate(HDA_BANDS):
-            for axx in ax:
-                axx.axvspan(a, b, color="0.35" if k == 0 else "0.75", alpha=0.35, lw=0)
-        ticks = [(n, (w,), w, ORANGE) for n, w in BALMER.items()]
-        ticks += [(n, (w,), w, GREEN) for n, w in CAII.items()]
-        ticks += [(n, ws, m, PURPLE) for n, (m, ws) in FORBIDDEN.items()]
-        for n, ws, m, c in ticks:
-            for w in ws:
-                ax[0].axvline(w, ymin=0.95, ymax=1.0, color=c, lw=1.2)
-            if n and lo < m < hi:
-                ax[0].text(m, 1.01, n, transform=trans, rotation=90, fontsize=8, ha="center",
-                           va="bottom", color=c)  # fmt: skip
+    for k, (a, b) in enumerate(HDA_BANDS):
+        for axx in ax:
+            axx.axvspan(a, b, color="0.35" if k == 0 else "0.75", alpha=0.35, lw=0)
+    ticks = [(n, (w,), w, ORANGE) for n, w in BALMER.items()]
+    ticks += [(n, (w,), w, GREEN) for n, w in CAII.items()]
+    ticks += [(n, ws, m, PURPLE) for n, (m, ws) in FORBIDDEN.items()]
+    for n, ws, m, c in ticks:
+        for w in ws:
+            ax[0].axvline(w, ymin=0.95, ymax=1.0, color=c, lw=1.2)
+        if n and lo < m < hi:
+            ax[0].text(m, 1.01, n, transform=trans, rotation=90, fontsize=8, ha="center",
+                       va="bottom", color=c)  # fmt: skip
     ins = ax[0].inset_axes([0.885, 0.64, 0.11, 0.34])
     img = ladder.cutout(int(tid))
     ins.imshow(img, origin="upper")
@@ -588,99 +499,3 @@ def fit_figure(tid, name, label):
 for (tid, name), label in FIG_FITS.items():
     if (OUT / tid / name / "maxl.npz").is_file():
         fit_figure(tid, name, label)
-
-
-# %% model L line windows: chi2/N at the max-likelihood point in the windows of
-# 2026-10-15_broadline_free_amplitude/map.py (rest vacuum A), and one figure per target in the design
-# of the emline ladder windows.png (2026-10-18_issue14_figures windows_figure)
-WINDOWS = {
-    "[OII]3727": (3718, 3740),
-    "[NeIII]3869": (3860, 3878),
-    "[OIII]4363": (4355, 4372),
-    "Hbeta": (4850, 4876),
-    "[OIII]5007": (4997, 5020),
-    "[OI]6300": (6290, 6312),
-    "Halpha+[NII]": (6540, 6595),
-    "[SII]": (6705, 6745),
-    "[OII]7325": (7312, 7340),
-}
-
-
-def windows_figure(tid, name, label):
-    """Draw data, max-likelihood model and chi in each line window; return chi2/N and N per window."""
-    d = np.load(OUT / tid / name / "maxl.npz")
-    g = d["good"]
-    rest = d["wave"] / (1 + float(d["z"]))
-
-    def fl(x):
-        return np.where(g, to_flambda(d["wave"] * u.AA, np.asarray(x, float) * u.mgy).value, np.nan)
-
-    data, mod = fl(d["flux"]), fl(d["sp_best"])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        chi = np.where(g, (d["flux"] - d["sp_best"]) / d["unc"], np.nan)
-    fig, ax = plt.subplots(2, len(WINDOWS), figsize=(3.2 * len(WINDOWS), 6.0), sharex="col",
-                           gridspec_kw={"height_ratios": [3, 1.3], "hspace": 0.05})  # fmt: skip
-    stats = {}
-    for i, (key, (a, b)) in enumerate(WINDOWS.items()):
-        win = (rest >= a) & (rest < b)
-        m = win & g
-        stats[key] = (float(np.mean(chi[m] ** 2)) if m.any() else np.nan, int(m.sum()))
-        ax[0, i].plot(rest[win], data[win], color="0.2", lw=1.0)
-        if m.any():
-            ax[0, i].plot(rest[win], mod[win], color=RED, lw=1.1,
-                          label=rf"$\chi^2/N$ = {stats[key][0]:.1f}")  # fmt: skip
-            ax[1, i].plot(rest[win], chi[win], color=RED, lw=0.9)
-        ax[0, i].set_title(key, fontsize=14)
-        ylo, yhi = ax[0, i].get_ylim()
-        ax[0, i].set_ylim(ylo, ylo + 1.45 * (yhi - ylo))  # room for the chi2 legend above the lines
-        if m.any():
-            ax[0, i].legend(frameon=False, fontsize=10, loc="upper left")
-        for h in (-2, 2):
-            ax[1, i].axhline(h, color="0.3", ls="--", lw=0.8)
-        ax[1, i].axhline(0, color="0.3", lw=0.6)
-        ax[1, i].set_ylim(-5, 5)
-        ax[1, i].set_xlabel(r"rest wavelength [$\AA$]", fontsize=12)
-    ax[0, 0].set_ylabel(r"$f_\lambda$ [$10^{-17}$ cgs $\AA^{-1}$]", fontsize=13)
-    ax[1, 0].set_ylabel(r"$\chi$", fontsize=13)
-    handles = [plt.Line2D([], [], color="0.2", lw=2), plt.Line2D([], [], color=RED, lw=3)]
-    fig.legend(handles, [DATA_LABEL[fit.split_name(name)[1]], label], loc="lower center",
-               bbox_to_anchor=(0.5, 0.915), ncol=2, fontsize=13, frameon=False)  # fmt: skip
-    path = OUT / f"windows_{NAMES[tid]}_{name}.png"
-    fig.savefig(path, dpi=130, bbox_inches="tight")
-    plt.close(fig)
-    print(f"wrote {path}")
-    return stats
-
-
-rows = []
-for tid in EM5:
-    for name in [m for m in L_MODELS if m in models_of(tid)]:
-        st = windows_figure(tid, name, FIG_FITS[(tid, name)])
-        rows.append(f"{NAMES[tid]:>3} {tid:>18} {name:>9} "
-                    + " ".join(f"{c:7.2f} ({n:2d})" for c, n in st.values()))  # fmt: skip
-if rows:
-    win_text = "\n".join(
-        ["models L and L_recoadd chi2/N (N px) at the max-likelihood point in the line windows",
-         "(rest vacuum A, 2026-10-15_broadline_free_amplitude/map.py WINDOWS)",
-         f"{'nn':>3} {'TARGETID':>18} {'model':>9} " + " ".join(f"{k:>12}" for k in WINDOWS)]
-        + rows
-    )  # fmt: skip
-    (OUT / "windows_em5.txt").write_text(win_text + "\n")
-    print(win_text)
-
-
-# %% model L corners as corner_99_AC_AC0.png (corner_fig): stars and dust (the ladder_corner_stars_dust
-# set of 2026-11-01_poco_repeats/ladder_corner.py; L has no afe), Cue gas and line widths, and every
-# parameter but logsfr_ratios with the sSFR inset. Samples and weights from fit.h5.
-STARS_L = ["logzsol", "logmass", "dust2", "dust_ratio", "dust_index", "sigma_smooth", "sigma_reg",
-           "tau_eq", "sigma_dyn", "tau_dyn"]  # fmt: skip
-GAS = ["gas_logz", "gas_logu", "gas_lognH", "gas_logno", "gas_logco", "eline_sigma", "r_broad",
-       "r_broad_forb", "eline_vbroad"]  # fmt: skip
-for tid in EM5:
-    for name in [m for m in L_MODELS if m in models_of(tid)]:
-        labels = list(posterior(name, tid)[0].theta_labels())
-        every = [p for p in labels if not p.startswith("logsfr_ratios")]
-        stem = f"corner_{NAMES[tid]}_{name}"
-        corner_fig([name], STARS_L, OUT / f"{stem}_stars_dust.png", [RED], tid=tid)
-        corner_fig([name], GAS, OUT / f"{stem}_gas.png", [RED], tid=tid)
-        corner_fig([name], every, OUT / f"{stem}_all_ssfr.png", [RED], tid=tid, inset=True)

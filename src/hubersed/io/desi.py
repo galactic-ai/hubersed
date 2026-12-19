@@ -7,6 +7,7 @@ import astropy.units as u
 import numpy as np
 import pyarrow.parquet as pq
 from astropy.nddata import InverseVariance
+from desitarget.sv3.sv3_targetmask import bgs_mask
 from specutils import Spectrum
 
 from hubersed.conversion import DESI_FLAM
@@ -186,3 +187,34 @@ def load_resolution_npz(path, arm=None):
     if n != out["wave"].size or out["flux"].shape != (n,) or out["ivar"].shape != (n,):
         raise ValueError(f"{path}: the matrix, flux and ivar do not match the {n} wavelengths")
     return out
+
+
+def bgs_cuts(cat):
+    """Return the cuts of the SV3 BGS Bright and Faint parent sample, in the order applied.
+
+    The redshift success and range are those of Hahn et al. (2023, arXiv:2208.08512), ZERR,
+    DELTACHI2 and 0 < z < 0.6.
+
+    Parameters
+    ----------
+    cat : table
+        Rows of the DESI redshift catalog.
+
+    Returns
+    -------
+    dict of str to np.ndarray
+        The mask of rows that pass each cut. The parent sample passes all of them.
+    """
+    z = cat["Z"]
+    bgs = bgs_mask["BGS_BRIGHT"] | bgs_mask["BGS_FAINT"]
+    return {
+        "COADD_FIBERSTATUS = 0": cat["COADD_FIBERSTATUS"] == 0,
+        "SV3_DESI_TARGET != 0": cat["SV3_DESI_TARGET"] != 0,
+        "ZWARN = 0": cat["ZWARN"] == 0,
+        "SPECTYPE = GALAXY": np.char.strip(np.asarray(cat["SPECTYPE"]).astype(str)) == "GALAXY",
+        "Z < 0.8": z < 0.8,
+        "BGS_BRIGHT or BGS_FAINT": (cat["SV3_BGS_TARGET"] & bgs) != 0,
+        "ZERR < 0.0005 (1 + z)": cat["ZERR"] < 0.0005 * (1 + z),
+        "DELTACHI2 > 40": cat["DELTACHI2"] > 40,
+        "0 < z < 0.6": (z > 0) & (z < 0.6),
+    }

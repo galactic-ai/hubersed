@@ -8,7 +8,7 @@
 #   MODE=finish sbatch -t 00:30:00 --dependency=afterok:<part job ids> .../run.slurm
 # test: rebuild 8 mocks and the reproduction check; full: sfh.py, rebuild 20,000, indices.py on one
 # node; part: rebuild slice k of K; finish: sfh.py and indices.py over every part. The SSP cache
-# (2026-11-13_ssp_cache_c3k_er) is loaded instead of building the SSPs when CACHE exists.
+# (builds/build_ssp_cache.py) is loaded instead of building the SSPs when CACHE exists.
 #SBATCH -J mockpsb
 #SBATCH -p spr
 #SBATCH -N 1

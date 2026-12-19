@@ -18,7 +18,6 @@ uv run python scripts/run_map_fits_outliers.py \
 
 for script in \
     scripts/make_alf_input.py scripts/read_alf_sample.py \
-    experiments/2026-08-25_compare_alf_solar_scaled/analysis.py \
     scripts/make_model_seds.py \
     scripts/run_map_fits_outliers.py \
     scripts/get_latent_space.py; do

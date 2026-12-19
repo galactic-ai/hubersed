@@ -1,404 +1,207 @@
-"""Ladder steps 1-4 of 39627770174637084 (``--step``, default 4).
+"""Ladder steps 1-4 of 39627770174637084, before the masked lines and the sampled broad line EWs.
 
-The steps are MILES, C3K HR, C3K ER with the median LSF and C3K ER with the DR1 R matrix. Steps 5-8
-(free line columns) are retired and their outputs stay in results; 2026-11-25_emline_masked_broad
-fits the current line model (steps 9-10).
+The steps are MILES, C3K HR, C3K ER with the median LSF and C3K ER with the DR1 resolution matrix.
+2026-11-25_emline_masked_broad fits the later steps. Prospector runs pocoMC. The workers of the node
+share one set of SSPs.
 
-COMMAND: from the repository root,
-``PYTHONPATH=<C3K_ER fsps site>:experiments/2026-10-15_broadline_free_amplitude
-SPS_HOME=<fsps> uv run --no-sync python
-experiments/2026-11-07_emline_ladder_39627770174637084/fit.py check --pool 2``.
-Use ``run`` instead of ``check`` for the fit.
-
-OUTPUT: results/2026-11-07_emline_ladder_39627770174637084/<STEMS[step]>/ (pmc_<i>.state, .h5).
+COMMAND: from the repository root, on one node with the step's python-fsps build on PYTHONPATH,
+``SPS_HOME=<fsps> .venv/bin/python experiments/2026-11-07_emline_ladder_39627770174637084/fit.py run
+--step 4 --cache <ssp_cache.npz>``. Use ``predict`` after the fit. A rerun resumes from the newest
+state. On several nodes, launch one ``python -m mpi4py fit.py run --mpi`` per node.
+OUTPUT: results/2026-11-07_emline_ladder_39627770174637084/<STEMS[step]>/ (pmc_<i>.state, .h5,
+predict.npz).
 """
 
 import argparse
 import importlib.util
 import multiprocessing as mp
-import os
-import resource
-import sys
-import time
-import traceback
-from functools import partial
-from pathlib import Path
+from functools import cache, partial
 
 import astropy.units as u
-import fsps
 import numpy as np
-from fit_fork import jax_backend_started, pin_worker
-from poco import NodePool, latest_state, serve
+from jax._src.xla_bridge import backends_are_initialized
+from prospect.fitting import fit_model
+from prospect.io.read_results import results_from
+from prospect.io.write_results import write_hdf5
+from prospect.models.priors import LogUniform
+from prospect.models.sedmodel import HyperSpecModel
+from prospect.observation import ResolutionMatrixSpectrum
 
-from hubersed.conversion import DESI_FLAM, ivar_to_maggies, to_maggies
-from hubersed.io import desi as desi_io
+from hubersed.conversion import ivar_to_maggies, to_maggies
+from hubersed.fitting.map_fits import LSF
+from hubersed.fitting.node_pool import NodePool, serve
 from hubersed.io.desi import load_resolution_npz, load_spectrum
+from hubersed.mocks import seds
 from hubersed.paths import PATHS
 from hubersed.sps.config import build_continuum_model, build_full_cue_model, library_sigma_floor
-from hubersed.sps.parameter_file import WAVE_OBS, build_cue_sps
+from hubersed.sps.parameter_file import WAVE_OBS, build_obs
+from hubersed.sps.ssp_cache import load_ssp_cache
 from hubersed.sps.utils import universe_age_gyr
 
 TID = 39627770174637084
-REST_MIN, REST_MAX = 3320.0, 9000.0
-DR1_NPZ = (
-    PATHS["RESULTS"] / "2026-10-09_nautilus_c3k_er_broadline" / str(TID) / "resolution_matrix.npz"
-)
-OUT = PATHS["RESULTS"] / "2026-11-07_emline_ladder_39627770174637084"
-POCO = dict(n_effective=1024, n_active=512, n_max_steps=300, n_total=4096, n_evidence=4096)
+RES = PATHS["RESULTS"]
+OUT = RES / "2026-11-07_emline_ladder_39627770174637084"
+MATRIX = RES / "2026-10-09_nautilus_c3k_er_broadline" / str(TID) / "resolution_matrix.npz"
 STEMS = {
-    1: f"step1_dr1_miles_zeroed_cue_neff{POCO['n_effective']}",
-    2: f"step2_dr1_c3khr_degraded_cue_neff{POCO['n_effective']}",
-    3: f"step3_dr1_median_cue_neff{POCO['n_effective']}",
-    4: f"step4_dr1_rmatrix_cue_neff{POCO['n_effective']}",
+    1: "step1_dr1_miles_zeroed_cue_neff1024",
+    2: "step2_dr1_c3khr_degraded_cue_neff1024",
+    3: "step3_dr1_median_cue_neff1024",
+    4: "step4_dr1_rmatrix_cue_neff1024",
 }
-if os.environ.get("SPEC_DATA"):  # staged spender files; Corral is not mounted on compute nodes
-    desi_io.DATA_PATH = Path(os.environ["SPEC_DATA"])
 
 
-def load_data():
-    """Return the redshift, flux and uncertainty in maggies, fitted pixels and the DR1 R matrix."""
-    s = load_spectrum(TID)
-    z = float(s.redshift.value)
-    wave = WAVE_OBS * u.AA
-    flux = to_maggies(wave, s.flux).value
-    ivar = ivar_to_maggies(wave, s.uncertainty.quantity).value
-    rest = WAVE_OBS / (1 + z)
-    good = (
-        np.isfinite(flux) & np.isfinite(ivar) & (ivar > 0) & (rest >= REST_MIN) & (rest < REST_MAX)
-    )
-    r = load_resolution_npz(DR1_NPZ)
-    assert np.allclose(r["wave"], WAVE_OBS, rtol=0, atol=1e-3), "R grid differs from WAVE_OBS"
-    check = to_maggies(wave, r["flux"] * DESI_FLAM).value
-    assert np.allclose(check[good], flux[good], rtol=1e-5, atol=0), "npz flux differs from DR1"
-    unc = np.where(good, 1 / np.sqrt(np.where(good, ivar, 1.0)), np.inf)
-    return z, np.where(good, flux, 0.0), unc, good, r
-
-
-def make_params(z, cue, floor=None, afe_zero=False):
-    """Return the parameter specification with the Cue model, fixed tau_in and 10-13 hyper priors.
-
-    Parameters
-    ----------
-    floor : float, optional
-        The sigma_smooth prior floor, default the library resolution over rest 3320-9000 A.
-    afe_zero : bool
-        Add afe fixed at 0.
-    """
-    from prospect.models.priors import LogUniform
-
-    if floor is None:
-        floor = library_sigma_floor(cue, REST_MIN, REST_MAX)
-    cont_model, cont_tmpl = build_continuum_model(z, sigma_floor=floor)
-    _, tmpl = build_full_cue_model(cont_tmpl, cont_model.theta, cont_model)
-    tmpl["tau_in"]["isfree"] = False
-    tmpl["tau_in"]["init"] = universe_age_gyr(z)
-    tmpl["sigma_dyn"]["prior"] = LogUniform(mini=0.01, maxi=1.0)
-    tmpl["tau_dyn"]["prior"] = LogUniform(mini=0.001, maxi=0.02)
-    tmpl["sigma_reg"]["prior"] = LogUniform(mini=0.1, maxi=3.0)
-    tmpl["tau_eq"]["prior"] = LogUniform(mini=0.01, maxi=1.0)
-    tmpl["sigma_dyn"]["init"] = 0.05
-    tmpl["tau_dyn"]["init"] = 0.005
-    tmpl["tau_eq"]["init"] = 0.1
-    if afe_zero:
-        tmpl["afe"] = {"N": 1, "isfree": False, "init": 0.0}
-    return tmpl
-
-
-def f08():
-    """Return the 2026-10-08_continuum_outlier fit.py module, loaded by path."""
-    path = Path(__file__).resolve().parents[1] / "2026-10-08_continuum_outlier" / "fit.py"
-    spec = importlib.util.spec_from_file_location("fit_1008", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+def make_params(z, floor):
+    """Return the Cue model parameters with ``floor`` as the lowest sigma_smooth in km/s."""
+    cont_model, cont_params = build_continuum_model(z, sigma_floor=floor)
+    _, params = build_full_cue_model(cont_params, cont_model.theta, cont_model)
+    params["tau_in"].update(isfree=False, init=universe_age_gyr(z))
+    params["sigma_reg"].update(prior=LogUniform(mini=0.1, maxi=3.0))
+    params["tau_eq"].update(init=0.1, prior=LogUniform(mini=0.01, maxi=1.0))
+    params["sigma_dyn"].update(init=0.05, prior=LogUniform(mini=0.01, maxi=1.0))
+    params["tau_dyn"].update(init=0.005, prior=LogUniform(mini=0.001, maxi=0.02))
+    return params
 
 
 def build_library_step(step):
-    """Return ([observation], model, cue) of step 1 (MILES) or 2 (C3K HR), with 10-08's data code."""
-    from prospect.models.sedmodel import HyperSpecModel
-
-    m = f08()
-    lib, window, degrade = ("miles", "miles", False) if step == 1 else ("c3k_hr", "full", True)
-    cue = m.make_sps(True, degrade)
-    assert cue.ssp.libraries[1] in (lib, lib.encode()), cue.ssp.libraries
-    z, flux, unc, good, target_kms = m.load_data(TID, lib, window, degrade)
+    """Return ([observation], model, source) of step 1 or 2 with the 2026-10-08 data code."""
+    path = PATHS["ROOT"] / "experiments" / "2026-10-08_continuum_outlier" / "fit.py"
+    spec = importlib.util.spec_from_file_location("fit_1008", path)
+    old = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(old)
+    lib, window = {1: ("miles", "miles"), 2: ("c3k_hr", "full")}[step]
+    sps = old.make_sps(nebular=True, degrade=step == 2)
+    assert sps.ssp.libraries[1] == lib.encode(), sps.ssp.libraries
+    z, flux, unc, good, target_kms = old.load_data(TID, lib, window, degrade=step == 2)
     if step == 1:
-        floor = 10.0
+        params = make_params(z, floor=10.0)
     else:
-        floor = library_sigma_floor(cue, *m.rebin.LIBRARIES["c3k_hr"]["window"])
-    params = make_params(z, cue, floor=floor, afe_zero=step == 2)
-    obs = m.make_obs(z, np.where(good, flux, 0.0), unc, good, target_kms, cue)
-    return obs, HyperSpecModel(params), cue
+        params = make_params(z, library_sigma_floor(sps, *old.TARGETS[lib]["window"]))
+        params["afe"] = dict(N=1, isfree=False, init=0.0)
+    obs = old.make_obs(z, np.where(good, flux, 0.0), unc, good, target_kms, sps)
+    return obs, HyperSpecModel(params), sps
 
 
+@cache
 def build(step=4):
-    """Return ([observation], model, cue) of ``step``, the likelihood builder of fit_model."""
-    from prospect.models.sedmodel import HyperSpecModel
-    from prospect.observation import ResolutionMatrixSpectrum
-
+    """Return ([observation], model, source) of ``step``. Each process builds it once."""
     if step in (1, 2):
         return build_library_step(step)
+    sps = seds._get_sps()
+    assert sps.ssp.libraries[1] == b"c3k_er", sps.ssp.libraries
+    s = load_spectrum(TID)
+    z = float(s.redshift.value)
+    r = load_resolution_npz(MATRIX)
+    assert np.allclose(r["wave"], WAVE_OBS, rtol=0, atol=1e-3), "R grid differs from WAVE_OBS"
+    rest = WAVE_OBS / (1 + z)
+    flux = to_maggies(WAVE_OBS * u.AA, s.flux).value
+    ivar = ivar_to_maggies(WAVE_OBS * u.AA, s.uncertainty.quantity).value
+    good = np.isfinite(flux) & np.isfinite(ivar) & (ivar > 0)
+    good &= (rest >= seds.REST_WINDOW[0]) & (rest < seds.REST_WINDOW[1])
+    flux = np.where(good, flux, 0.0)
+    unc = np.where(good, 1 / np.sqrt(np.where(good, ivar, 1.0)), np.inf)
 
-    cue = build_cue_sps()
-    assert cue.ssp.libraries[1] in ("c3k_er", b"c3k_er"), cue.ssp.libraries
-    z, flux, unc, good, r = load_data()
-    model = HyperSpecModel(make_params(z, cue))
+    model = HyperSpecModel(make_params(z, library_sigma_floor(sps, *seds.REST_WINDOW)))
     if step == 3:
-        from hubersed.fitting.map_fits import LSF
-        from hubersed.sps.parameter_file import build_obs
-
-        return build_obs(flux, unc, good, resolution=LSF, wavelength=WAVE_OBS), model, cue
+        return build_obs(flux, unc, good, resolution=LSF, wavelength=WAVE_OBS), model, sps
     obs = ResolutionMatrixSpectrum(
         wavelength=r["wave"], resolution_matrix=r["res"], flux=flux, uncertainty=unc, mask=good
     )
     obs.rectify()
-    return [obs], model, cue
-
-
-def check(pool, step):
-    """Print the setup, compare main and pool likelihoods, time a call, send one pocoMC batch."""
-    from prospect.fitting import ProcessLikelihood, fit_model, lnprobfn
-
-    builder = partial(build, step=step)
-    t = time.time()
-    observations, model, cue = builder()
-    print(f"step {step}", flush=True)
-    obs = observations[0]
-    print(f"build {time.time() - t:.0f} s; {model.ndim} free: {model.theta_labels()}")
-    print(
-        f"n_pix {int(obs.mask.sum())}; sigma_smooth prior {model.config_dict['sigma_smooth']['prior']}"
-    )
-    if hasattr(fsps.fsps, "_ssp_cache_key"):
-        same = fsps.fsps._ssp_cache_inputs(cue.ssp.params) == fsps.fsps._ssp_cache_key
-        print(f"Cue SSP inputs match the prebuilt SSPs: {same}")
-    theta = model.theta.copy()
-    main = lnprobfn(theta, model=model, observations=observations, sps=cue, nested=True)
-    lik = ProcessLikelihood(builder, lnprobfn, labels=model.theta_labels(), nested=True)
-    workers = pool.map(lik, [theta] * 2)
-    print(f"lnL at init: main {main:.6f}, pool {workers}; equal {all(w == main for w in workers)}")
-    times = []
-    for _ in range(20):
-        t = time.perf_counter()
-        lnprobfn(theta, model=model, observations=observations, sps=cue, nested=True)
-        times.append(time.perf_counter() - t)
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    print(f"median call {1e3 * np.median(times):.1f} ms; main max RSS {rss} (KiB Linux, B macOS)")
-
-    class OneBatch(Exception):
-        """Raised by FirstBatchPool after the first batch."""
-
-    class FirstBatchPool:
-        """Run one batch on the pool, then stop the sampler."""
-
-        def map(self, f, tasks):
-            t0 = time.time()
-            out = pool.map(f, list(tasks))
-            print(
-                f"first pocoMC batch: {len(out)} calls in {time.time() - t0:.0f} s, "
-                f"{np.isfinite(out).mean():.3f} finite; commit room {commit_room():.1f} GiB",
-                flush=True,
-            )
-            raise OneBatch
-
-    try:
-        fit_model(
-            observations,
-            model,
-            None,
-            likelihood_builder=builder,
-            nested_sampler="pocomc",
-            nested_target_n_effective=POCO["n_total"],
-            pool=FirstBatchPool(),
-            random_state=0,
-            **{k: POCO[k] for k in ("n_effective", "n_active", "n_max_steps")},
-        )
-    except OneBatch:
-        print("check done")
-
-
-N_DRAWS = 100
-_PREDICT = {}
-
-
-def predict_one(theta, step):
-    """Return the model spectrum at ``theta``."""
-    if step not in _PREDICT:
-        _PREDICT[step] = build(step)
-    observations, model, cue = _PREDICT[step]
-    return np.asarray(model.predict(theta, observations, sps=cue)[0][0])
-
-
-def predict(pool, step):
-    """Write predict.npz with data, max-likelihood model, percentiles of 100 posterior draws and chi."""
-    from prospect.io.read_results import results_from
-
-    folder = OUT / STEMS[step]
-    res, _, _ = results_from(str(folder / f"{STEMS[step]}.h5"))
-    chain, weights, lnlike = res["unstructured_chain"], res["weights"], res["lnlike"]
-    ml = int(np.argmax(lnlike))
-    rng = np.random.default_rng(0)
-    pick = rng.choice(len(chain), size=N_DRAWS, p=weights / weights.sum())
-    thetas = [chain[ml]] + [chain[i] for i in pick]
-    out = pool.map(partial(predict_one, step=step), thetas)
-    observations, model, _ = build(step)
-    obs = observations[0]
-    spec = np.array(out)
-    flux, unc, mask = np.asarray(obs.flux), np.asarray(obs.uncertainty), np.asarray(obs.mask, bool)
-    save = dict(
-        wave=np.asarray(obs.wavelength), flux=flux, unc=unc, mask=mask, labels=model.theta_labels(),
-        theta_ml=chain[ml], lnlike_ml=lnlike[ml], spec_ml=spec[0],
-        spec_p16=np.percentile(spec[1:], 16, axis=0), spec_p50=np.percentile(spec[1:], 50, axis=0),
-        spec_p84=np.percentile(spec[1:], 84, axis=0),
-        chi_ml=np.where(mask, (flux - spec[0]) / unc, np.nan),
-        chi2_ml=float(np.nansum(np.where(mask, ((flux - spec[0]) / unc) ** 2, np.nan))),
-        n_pix=int(mask.sum()),
-    )  # fmt: skip
-    np.savez(folder / "predict.npz", **save)
-    print(
-        f"step {step}: chi2_ml {save['chi2_ml']:.1f} on {save['n_pix']} pixels, wrote predict.npz"
-    )
+    return [obs], model, sps
 
 
 def run(pool, step):
-    """Run or resume pocoMC through fit_model and write the result."""
-    from prospect.fitting import fit_model
-    from prospect.io.write_results import write_hdf5
-
-    builder = partial(build, step=step)
-    observations, model, _ = builder()
+    """Run or resume pocoMC through prospector and write the result."""
+    observations, model, _ = build(step)
     folder = OUT / STEMS[step]
     folder.mkdir(parents=True, exist_ok=True)
-    resume = latest_state(folder)
+    states = folder.glob("pmc_[0-9]*.state")
+    resume = max(states, key=lambda p: int(p.stem.split("_")[1]), default=None)
     print(f"{model.ndim} parameters, resume from {resume}", flush=True)
-    run_params = dict(
+    settings = dict(
         nested_sampler="pocomc",
-        nested_target_n_effective=POCO["n_total"],
-        n_effective=POCO["n_effective"],
-        n_active=POCO["n_active"],
-        n_max_steps=POCO["n_max_steps"],
-        n_evidence=POCO["n_evidence"],
+        nested_target_n_effective=4096,
+        n_effective=1024,
+        n_active=512,
+        n_max_steps=300,
+        n_evidence=4096,
         random_state=0,
         save_every=2,
         output_dir=str(folder),
         output_label="pmc",
-        pytorch_threads=TORCH_THREADS,
+        pytorch_threads=16,  # the flow trains in the parent while the workers wait
     )
-    out = fit_model(
+    sampling = fit_model(
         observations,
         model,
         None,
-        likelihood_builder=builder,
+        likelihood_builder=partial(build, step),
         pool=pool,
-        resume_state_path=None if resume is None else str(resume),
-        **run_params,
+        resume_state_path=resume,
+        **settings,
+    )["sampling"]
+    write_hdf5(str(folder / f"{STEMS[step]}.h5"), settings, model, observations, sampling, None)
+
+
+def predict_one(step, theta):
+    """Return the model spectrum at ``theta``."""
+    observations, model, sps = build(step)
+    return np.asarray(model.predict(theta, observations, sps=sps)[0][0])
+
+
+def predict(pool, step):
+    """Write the data, the best fit and the percentiles of 100 posterior draws to predict.npz."""
+    folder = OUT / STEMS[step]
+    res, _, _ = results_from(str(folder / f"{STEMS[step]}.h5"))
+    chain, weights, lnlike = res["unstructured_chain"], res["weights"], res["lnlike"]
+    best = int(np.argmax(lnlike))
+    draws = np.random.default_rng(0).choice(len(chain), 100, p=weights / weights.sum())
+    spec = np.array(pool.map(partial(predict_one, step), [chain[best], *chain[draws]]))
+    (obs,), model, _ = build(step)
+    p16, p50, p84 = np.percentile(spec[1:], (16, 50, 84), axis=0)
+    chi = np.where(obs.mask, (obs.flux - spec[0]) / obs.uncertainty, np.nan)
+    np.savez(
+        folder / "predict.npz",
+        wave=obs.wavelength,
+        flux=obs.flux,
+        unc=obs.uncertainty,
+        mask=obs.mask,
+        labels=model.theta_labels(),
+        theta_ml=chain[best],
+        lnlike_ml=lnlike[best],
+        spec_ml=spec[0],
+        spec_p16=p16,
+        spec_p50=p50,
+        spec_p84=p84,
+        chi_ml=chi,
+        chi2_ml=np.nansum(chi**2),
+        n_pix=obs.mask.sum(),
     )
-    sampling = out["sampling"]
-    print(f"done in {sampling['duration']:.0f} s", flush=True)
-    write_hdf5(str(folder / f"{STEMS[step]}.h5"), run_params, model, observations, sampling, None)
-
-
-GIB_HELPER = 15.0  # commit of one build_ssps helper (10-31)
-GIB_WORKER = 8.0  # commit of one worker after the free: 5.44 GiB without Cue + Cue
-GIB_MARGIN = 8.0  # commit left free on each node
-TORCH_THREADS = 16  # pocoMC's flow runs in the parent; it keeps this many cores, workers the rest
-
-
-def commit_room():
-    """Return CommitLimit minus Committed_AS of this node in GiB, NaN where unknown."""
-    try:
-        with open("/proc/meminfo") as f:
-            info = {line.split(":")[0]: int(line.split()[1]) for line in f}
-        return (info["CommitLimit"] - info["Committed_AS"]) / 2**20
-    except FileNotFoundError:  # macOS
-        return float("nan")
-
-
-def pin_to_core(counter, cores):
-    """Pin this pool worker to its own core, skipping the first TORCH_THREADS cores of the parent."""
-    with counter.get_lock():
-        i = counter.value
-        counter.value += 1
-    os.sched_setaffinity(0, {cores[TORCH_THREADS + i % (len(cores) - TORCH_THREADS)]})
-
-
-def parent_pool(ctx, npool, cores):
-    """Fork the pinned pool, then keep the parent on the first TORCH_THREADS cores."""
-    counter = ctx.Value("i", 0)
-    pool = ctx.Pool(npool, initializer=pin_to_core, initargs=(counter, cores))
-    os.sched_setaffinity(0, set(cores[:TORCH_THREADS]))
-    return pool
-
-
-def node_pool(npool, gib_worker=GIB_WORKER, free=True):
-    """Return this node's forked pool, after the SSP build and the speclib free on TACC builds."""
-    ctx = mp.get_context("fork")
-    if not hasattr(fsps.StellarPopulation, "build_ssps"):  # no prebuild: macOS or an older build
-        assert not jax_backend_started(), "the JAX backend started before the fork"
-        room = commit_room()
-        if np.isnan(room):  # macOS
-            return ctx.Pool(npool or 2, initializer=pin_worker)
-        cores = sorted(os.sched_getaffinity(0))
-        npool = npool or max(
-            1, min(len(cores) - TORCH_THREADS, int((room - GIB_MARGIN) // gib_worker))
-        )
-        print(f"no SSP prebuild; commit room {room:.1f} GiB, {len(cores)} cores, pool {npool}")
-        return parent_pool(ctx, npool, cores)
-    import fsps_mem
-
-    t = time.time()
-    sp = fsps.StellarPopulation(zcontinuous=1)
-    for k in ("add_igm_absorption", "add_dust_emission", "add_neb_emission", "nebemlineinspec"):
-        sp.params[k] = False  # as NebStepBasis sets them
-    sp.params["sfh"] = 0
-    room = commit_room()
-    nbuild = max(1, min(10, int((room - GIB_MARGIN) // GIB_HELPER)))
-    sp.build_ssps(processes=nbuild)
-    freed = fsps_mem.free_speclib() if free else False
-    room = commit_room()
-    cores = sorted(os.sched_getaffinity(0))
-    npool = npool or max(1, min(len(cores) - TORCH_THREADS, int((room - GIB_MARGIN) // gib_worker)))
-    print(
-        f"SSPs {time.time() - t:.0f} s with {nbuild} helpers, speclib freed {freed}, commit room "
-        f"{room:.1f} GiB, {len(cores)} cores, pool {npool}",
-        flush=True,
-    )
-    assert not jax_backend_started(), "the JAX backend started before the fork"
-    return parent_pool(ctx, npool, cores)
-
-
-def main():
-    """Build the SSPs, fork the pool, then check or run (one MPI rank per node with --mpi)."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check", "run", "predict"])
-    parser.add_argument("--step", type=int, choices=sorted(STEMS), default=4)
-    parser.add_argument("--pool", type=int, default=0, help="0 sizes it from the commit room")
-    parser.add_argument("--gib-worker", type=float, default=GIB_WORKER, help="commit per worker")
-    parser.add_argument("--no-free", action="store_true", help="keep speclib (MILES build)")
-    parser.add_argument("--mpi", action="store_true", help="one MPI rank per node, see NodePool")
-    args = parser.parse_args()
-    action = partial({"check": check, "run": run, "predict": predict}[args.action], step=args.step)
-    with node_pool(args.pool, args.gib_worker, not args.no_free) as pool:
-        if not args.mpi:
-            action(pool)
-            return
-        from mpi4py import MPI  # initialises MPI, so only after the fork
-
-        comm = MPI.COMM_WORLD
-        print(
-            f"rank {comm.Get_rank()} of {comm.Get_size()} on {MPI.Get_processor_name()}", flush=True
-        )
-        if comm.Get_rank() > 0:
-            serve(comm, pool)
-            return
-        nodes = NodePool(comm, pool)
-        try:
-            action(nodes)
-        except BaseException:
-            traceback.print_exc()
-            sys.stdout.flush()
-            comm.Abort(1)
-        nodes.close()
 
 
 if __name__ == "__main__":
-    main()
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("action", choices=("run", "predict"))
+    p.add_argument("--step", type=int, choices=sorted(STEMS), default=4)
+    p.add_argument("--cache", required=True, help="SSP cache npz of this FSPS build")
+    p.add_argument("--workers", type=int, default=124, help="workers per node")
+    p.add_argument("--mpi", action="store_true", help="one MPI process per node")
+    args = p.parse_args()
+    action = partial({"run": run, "predict": predict}[args.action], step=args.step)
+    seds._setup_process()
+    sp = seds._ssp_population()  # kept for the life of the pool, as write_mock_seds does
+    load_ssp_cache(sp, args.cache, free_speclib=True)
+    assert not backends_are_initialized(), "a JAX backend started before the workers were forked"
+    ctx = mp.get_context("fork")
+    with ctx.Pool(args.workers, seds._init_worker, (0, None, ctx.Value("i", 0))) as pool:
+        if not args.mpi:
+            action(pool)
+            raise SystemExit
+        from mpi4py import MPI  # starts MPI, so only after the fork
+
+        if MPI.COMM_WORLD.rank > 0:
+            serve(MPI.COMM_WORLD, pool)
+        else:
+            nodes = NodePool(MPI.COMM_WORLD, pool)
+            action(nodes)
+            nodes.close()

@@ -12,9 +12,9 @@ import numpy as np
 from astropy.io import fits
 from astropy.table import Table, vstack
 from astroquery.gaia import Gaia
-from desitarget.sv3.sv3_targetmask import bgs_mask
 from scipy.stats import chi2
 
+from hubersed.io.desi import bgs_cuts
 from hubersed.paths import PATHS
 
 OUT = PATHS["RESULTS"] / "2026-12-12_factorized_outlier_flows"
@@ -23,27 +23,6 @@ GAIA_COLS = (
     "parallax, parallax_error, pmra, pmra_error, pmdec, pmdec_error, parallax_pmra_corr, "
     "parallax_pmdec_corr, pmra_pmdec_corr, tentative_parallax_bias, astrometric_gof_al"
 )
-
-
-def bgs_parent(c):
-    """Return the SV3 BGS Bright and Faint parent mask of the DR1 redshift catalog rows.
-
-    The cuts are those of experiments/2026-11-20_bgs_parent_selection: fibre status, ZWARN,
-    SPECTYPE GALAXY, and the redshift success and range of Hahn et al. (2023, arXiv:2208.08512).
-    """
-    z = c["Z"]
-    return (
-        (c["COADD_FIBERSTATUS"] == 0)
-        & (c["SV3_DESI_TARGET"] != 0)
-        & (c["ZWARN"] == 0)
-        & (np.char.strip(np.asarray(c["SPECTYPE"]).astype(str)) == "GALAXY")
-        & (z < 0.8)
-        & ((c["SV3_BGS_TARGET"] & (bgs_mask["BGS_BRIGHT"] | bgs_mask["BGS_FAINT"])) != 0)
-        & (c["ZERR"] < 0.0005 * (1 + z))
-        & (c["DELTACHI2"] > 40)
-        & (z > 0)
-        & (z < 0.6)
-    )
 
 
 def gaia_xmatch(ra, dec):
@@ -129,7 +108,8 @@ def main():
     with fits.open(PATHS["DATA"] / "desi_dr1" / "zpix-sv3-bright.fits", memmap=True) as h:
         d = Table(h["ZCATALOG"].data[np.isin(h["ZCATALOG"].data["TARGETID"], tid)])
     assert np.unique(d["TARGETID"]).size == len(d)
-    tid = tid[np.isin(tid, d["TARGETID"][bgs_parent(d)])]
+    parent = np.logical_and.reduce(list(bgs_cuts(d).values()))
+    tid = tid[np.isin(tid, d["TARGETID"][parent])]
     print(f"BGS parent: {len(tid)}")
 
     vac = Table.read(VAC, hdu="METADATA")

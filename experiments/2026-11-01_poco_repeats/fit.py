@@ -25,7 +25,7 @@ if os.environ.get("SPEC_DATA"):  # staged Parquet dataset; data/ is not mounted 
     load_spectrum.__defaults__ = (
         Path(os.environ["SPEC_DATA"]) / "datasets" / "desi_sv3_bright_v1",
     )
-# Saved C3K ER SSP slots (2026-11-13_ssp_cache_c3k_er), next to the staged data on compute nodes,
+# Saved C3K ER SSP slots (builds/build_ssp_cache.py), next to the staged data on compute nodes,
 # as 2026-11-25_emline_masked_broad/fit.py
 SSP_CACHE = Path(
     os.environ.get(
