@@ -11,7 +11,6 @@ from prospect.sources.galaxy_basis import SSPBasis
 
 from hubersed.conversion import ivar_to_maggies, to_maggies
 from hubersed.fitting.map_fits import LSF
-from hubersed.io.desi import load_spectrum
 from hubersed.sps.parameter_file import WAVE_OBS, build_cue_sps, build_obs, build_sps
 from hubersed.sps.rebin import C_KMS, LIBRARIES, _library_sigma_obs_A, degrade_to_library
 
@@ -22,13 +21,13 @@ C3K_HR = dict(
 )
 
 
-def load_data(tid, lib):
-    """Load the DR1 coadd of one target for the step that uses ``lib``.
+def load_data(s, lib):
+    """Return the arrays of a DESI spectrum for the step that uses ``lib``.
 
     Parameters
     ----------
-    tid : int
-        DESI TARGETID.
+    s : specutils.Spectrum
+        The spectrum, as ``load_spectrum`` returns it.
     lib : str
         "miles" or "c3k_hr".
 
@@ -43,7 +42,6 @@ def load_data(tid, lib):
     res : np.ndarray
         Resolution of ``flux`` as a Gaussian sigma in km/s.
     """
-    s = load_spectrum(tid)
     z = float(s.redshift.value)
     flux = to_maggies(WAVE_OBS * u.AA, s.flux).value
     ivar = ivar_to_maggies(WAVE_OBS * u.AA, s.uncertainty.quantity).value

@@ -5,6 +5,7 @@ each likelihood, so it must cache its result.
 """
 
 import multiprocessing as mp
+import os
 from functools import partial
 
 import numpy as np
@@ -52,19 +53,26 @@ def run(build, h5, pool, **options):
     write_hdf5(str(h5), settings, model, observations, sampling, None)
 
 
-def model_spectrum(build, theta):
-    """Return the model spectrum at ``theta``."""
+def model_prediction(build, theta):
+    """Return the model spectrum at ``theta`` and its ratio of surviving to formed stellar mass."""
     observations, model, sps = build()
-    return np.asarray(model.predict(theta, observations, sps=sps)[0][0])
+    (spec,), mfrac = model.predict(theta, observations, sps=sps)
+    return np.asarray(spec), float(np.squeeze(mfrac))
 
 
 def predict(build, h5, pool):
-    """Write the data, the best fit and the percentiles of 100 posterior draws to predict.npz."""
+    """Write predict.npz next to ``h5`` from the best fit and 1000 posterior draws.
+
+    It holds the data, the best fit, the percentiles of the spectra of the draws, and the chain index
+    and surviving mass fraction of each draw.
+    """
     res, _, _ = results_from(str(h5))
     chain, weights, lnlike = res["unstructured_chain"], res["weights"], res["lnlike"]
     best = int(np.argmax(lnlike))
-    draws = np.random.default_rng(0).choice(len(chain), 100, p=weights / weights.sum())
-    spec = np.array(pool.map(partial(model_spectrum, build), [chain[best], *chain[draws]]))
+    draws = np.random.default_rng(0).choice(len(chain), 1000, p=weights / weights.sum())
+    spec, mfrac = zip(
+        *pool.map(partial(model_prediction, build), [chain[best], *chain[draws]]), strict=True
+    )
     (obs,), model, _ = build()
     p16, p50, p84 = np.percentile(spec[1:], (16, 50, 84), axis=0)
     chi = np.where(obs.mask, (obs.flux - spec[0]) / obs.uncertainty, np.nan)
@@ -84,6 +92,8 @@ def predict(build, h5, pool):
         chi_ml=chi,
         chi2_ml=np.nansum(chi**2),
         n_pix=obs.mask.sum(),
+        draws=draws,
+        mfrac=mfrac[1:],
     )
 
 
@@ -97,12 +107,16 @@ def add_worker_options(parser):
 def run_on_workers(action, cache, workers, mpi):
     """Load the SSPs of ``cache``, fork the workers and call ``action(pool)``.
 
-    With ``mpi`` each node forks its own workers, and only rank 0 calls ``action``.
+    With ``mpi`` each node forks its own workers, and only rank 0 calls ``action``. Start Python with
+    ``taskset -c 0``. JAX counts the cores at import and gives every worker that many compiler threads,
+    which on a 128-core node reaches the limit on threads per user.
     """
     seds._setup_process()
     sp = seds._ssp_population()  # kept for the life of the pool, as write_mock_seds does
     load_ssp_cache(sp, cache, free_speclib=True)
     assert not backends_are_initialized(), "a JAX backend started before the workers were forked"
+    if hasattr(os, "sched_setaffinity"):  # undo taskset, each worker then takes a core of its own
+        os.sched_setaffinity(0, range(os.cpu_count()))
     ctx = mp.get_context("fork")
     with ctx.Pool(workers, seds._init_worker, (0, None, ctx.Value("i", 0))) as pool:
         if not mpi:

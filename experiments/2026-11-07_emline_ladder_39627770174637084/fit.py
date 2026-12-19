@@ -1,15 +1,12 @@
-"""Ladder steps 1-4 of 39627770174637084, before the masked lines and the sampled broad line EWs.
+"""pocoMC fits of the six-step model ladder of the emission line galaxy 39627770174637084.
 
-The steps are MILES, C3K HR, C3K ER with the median LSF and C3K ER with the DR1 resolution matrix.
-2026-11-25_emline_masked_broad fits the later steps. Prospector runs pocoMC. The workers of the node
-share one set of SSPs.
+Step 1 uses MILES, 2 C3K HR, 3 C3K ER with the median LSF and 4 C3K ER with the DR1 resolution
+matrix. Step 5 is step 4 with the weak lines masked and four broad line EWs, and step 6 fits the
+recoadd with the model of step 5. The spectra are corrected for Milky Way dust. The priors are those
+of the UberSED mocks, with [alpha/Fe] fixed at 0.
 
-COMMAND: from the repository root, on one node with the step's python-fsps build on PYTHONPATH,
-``SPS_HOME=<fsps> .venv/bin/python experiments/2026-11-07_emline_ladder_39627770174637084/fit.py run
---step 4 --cache <ssp_cache.npz>``. Use ``predict`` after the fit. A rerun resumes from the newest
-state. On several nodes, launch one ``python -m mpi4py fit.py run --mpi`` per node.
-OUTPUT: results/2026-11-07_emline_ladder_39627770174637084/<STEMS[step]>/ (pmc_<i>.state, .h5,
-predict.npz).
+COMMAND: fit.slurm, which calls ``fit.py {run,predict} --step <step> --cache <ssp_cache.npz>``.
+OUTPUT: results/2026-11-07_emline_ladder_39627770174637084/step<step>/{fit.h5,predict.npz}.
 """
 
 import argparse
@@ -17,82 +14,88 @@ from functools import cache, partial
 
 import astropy.units as u
 import numpy as np
-from prospect.models.priors import LogUniform
 from prospect.models.sedmodel import HyperSpecModel
+from prospect.models.templates import adjust_stochastic_params
 from prospect.observation import ResolutionMatrixSpectrum
 
 from hubersed.conversion import ivar_to_maggies, to_maggies
 from hubersed.fitting import library_ladder
 from hubersed.fitting.map_fits import LSF
 from hubersed.fitting.pocomc_fits import add_worker_options, predict, run, run_on_workers
-from hubersed.io.desi import load_resolution_npz, load_spectrum
+from hubersed.io.desi import deredden, desi_spectrum, load_resolution_npz, load_spectrum
 from hubersed.mocks import seds
+from hubersed.mocks.priors import ubersed_params
 from hubersed.paths import PATHS
-from hubersed.sps.config import build_continuum_model, build_full_cue_model, library_sigma_floor
+from hubersed.sps.config import library_sigma_floor
+from hubersed.sps.line_columns import MASK_LINES, build_columns, line_mask
 from hubersed.sps.parameter_file import WAVE_OBS, build_obs
-from hubersed.sps.utils import universe_age_gyr
 
 TID = 39627770174637084
+EBV = 0.04968  # Milky Way E(B-V) of the DR1 coadd fibermap (SFD)
 RES = PATHS["RESULTS"]
 OUT = RES / "2026-11-07_emline_ladder_39627770174637084"
-MATRIX = RES / "2026-10-09_nautilus_c3k_er_broadline" / str(TID) / "resolution_matrix.npz"
-STEMS = {
-    1: "step1_dr1_miles_zeroed_cue_neff1024",
-    2: "step2_dr1_c3khr_degraded_cue_neff1024",
-    3: "step3_dr1_median_cue_neff1024",
-    4: "step4_dr1_rmatrix_cue_neff1024",
-}
+MATRICES = RES / "2026-10-09_nautilus_c3k_er_broadline" / str(TID)
 
 
-def make_params(z, floor):
-    """Return the Cue model parameters with ``floor`` as the lowest sigma_smooth in km/s."""
-    cont_model, cont_params = build_continuum_model(z, sigma_floor=floor)
-    _, params = build_full_cue_model(cont_params, cont_model.theta, cont_model)
-    params["tau_in"].update(isfree=False, init=universe_age_gyr(z))
-    params["sigma_reg"].update(prior=LogUniform(mini=0.1, maxi=3.0))
-    params["tau_eq"].update(init=0.1, prior=LogUniform(mini=0.01, maxi=1.0))
-    params["sigma_dyn"].update(init=0.05, prior=LogUniform(mini=0.01, maxi=1.0))
-    params["tau_dyn"].update(init=0.005, prior=LogUniform(mini=0.001, maxi=0.02))
-    return params
+def make_params(z, floor, broad=False):
+    """Return the UberSED mock parameters with [alpha/Fe] = 0, and the broad lines only if ``broad``."""
+    params = ubersed_params(z, floor)
+    params["afe"] = dict(N=1, isfree=False, init=0.0)
+    if not broad:
+        params = {name: value for name, value in params.items() if "broad" not in name}
+    return adjust_stochastic_params(params)
 
 
-def build_library_step(step):
-    """Return ([observation], model, source) of step 1 or 2 with MILES or C3K HR."""
-    lib = {1: "miles", 2: "c3k_hr"}[step]
+def build_library_step(s, lib):
+    """Return ([observation], model, source) for the spectrum ``s`` with MILES or C3K HR."""
     sps = library_ladder.make_sps(lib, nebular=True)
     assert sps.ssp.libraries[1] == lib.encode(), sps.ssp.libraries
-    z, flux, unc, good, res = library_ladder.load_data(TID, lib)
-    if step == 1:
-        params = make_params(z, floor=10.0)
-    else:
-        params = make_params(z, library_sigma_floor(sps, *library_ladder.C3K_HR["window"]))
-        params["afe"] = dict(N=1, isfree=False, init=0.0)
+    z, flux, unc, good, res = library_ladder.load_data(s, lib)
+    window = library_ladder.C3K_HR["window"]
+    params = make_params(z, 10.0 if lib == "miles" else library_sigma_floor(sps, *window))
     obs = library_ladder.make_obs(z, np.where(good, flux, 0.0), unc, good, res, sps)
     return obs, HyperSpecModel(params), sps
 
 
 @cache
-def build(step=4):
+def build(step):
     """Return ([observation], model, source) of ``step``. Each process builds it once."""
-    if step in (1, 2):
-        return build_library_step(step)
+    s = load_spectrum(TID)
+    r = load_resolution_npz(MATRICES / f"resolution_matrix{'_rows_ivar' * (step == 6)}.npz")
+
+    if step == 6:  # the recoadd, on the pixels that are good in DR1
+        s = desi_spectrum(r["flux"], np.where(s.mask, 0, r["ivar"]), s.redshift.value, TID)
+
+    s = deredden(s, EBV)
+
+    if step <= 2:
+        return build_library_step(s, ("miles", "c3k_hr")[step - 1])
+
     sps = seds._get_sps()
     assert sps.ssp.libraries[1] == b"c3k_er", sps.ssp.libraries
-    s = load_spectrum(TID)
-    z = float(s.redshift.value)
-    r = load_resolution_npz(MATRIX)
+
+    z, wave = float(s.redshift.value), WAVE_OBS * u.AA
     assert np.allclose(r["wave"], WAVE_OBS, rtol=0, atol=1e-3), "R grid differs from WAVE_OBS"
+    flux = to_maggies(wave, s.flux).value
+    ivar = ivar_to_maggies(wave, s.uncertainty.quantity).value
     rest = WAVE_OBS / (1 + z)
-    flux = to_maggies(WAVE_OBS * u.AA, s.flux).value
-    ivar = ivar_to_maggies(WAVE_OBS * u.AA, s.uncertainty.quantity).value
     good = np.isfinite(flux) & np.isfinite(ivar) & (ivar > 0)
     good &= (rest >= seds.REST_WINDOW[0]) & (rest < seds.REST_WINDOW[1])
+
+    params = make_params(z, library_sigma_floor(sps, *seds.REST_WINDOW), broad=step >= 5)
+    model = HyperSpecModel(params)
+
+    if step >= 5:
+        names = np.char.strip(model.emline_info["name"].astype(str))
+        good &= ~line_mask(WAVE_OBS, z, model.emline_info["wave"][np.isin(names, MASK_LINES)])
+        model = HyperSpecModel(params, line_columns=build_columns(names))
+
     flux = np.where(good, flux, 0.0)
     unc = np.where(good, 1 / np.sqrt(np.where(good, ivar, 1.0)), np.inf)
 
-    model = HyperSpecModel(make_params(z, library_sigma_floor(sps, *seds.REST_WINDOW)))
     if step == 3:
         return build_obs(flux, unc, good, resolution=LSF, wavelength=WAVE_OBS), model, sps
+
     obs = ResolutionMatrixSpectrum(
         wavelength=r["wave"], resolution_matrix=r["res"], flux=flux, uncertainty=unc, mask=good
     )
@@ -103,12 +106,10 @@ def build(step=4):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("action", choices=("run", "predict"))
-    p.add_argument("--step", type=int, choices=sorted(STEMS), default=4)
+    p.add_argument("--step", type=int, choices=range(1, 7), required=True)
     add_worker_options(p)
     args = p.parse_args()
-    target = (partial(build, args.step), OUT / STEMS[args.step] / f"{STEMS[args.step]}.h5")
-    if args.action == "run":
-        action = partial(run, *target, n_max_steps=300, save_every=2)
-    else:
-        action = partial(predict, *target)
+    options = dict(n_max_steps=300, save_every=2) if args.action == "run" else {}
+    action = partial({"run": run, "predict": predict}[args.action], partial(build, args.step),
+                     OUT / f"step{args.step}" / "fit.h5", **options)  # fmt: skip
     run_on_workers(action, args.cache, args.workers, args.mpi)

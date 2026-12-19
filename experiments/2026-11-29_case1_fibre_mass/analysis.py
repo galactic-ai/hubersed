@@ -5,7 +5,7 @@ above the CIGALE v1.2 (8.34) and FastSpecFit v4.0 (8.48) masses, which are for t
 HYPOTHESIS: none registered. DESI calibrates spectra as point sources, so the spectrum holds more
 light than the 1.5 arcsec fibre, but it should still hold less than the total.
 INPUTS: SV3 DR1 coadd (load_spectrum) and recoadd npz, speclite g, r, z, zpix-sv3-bright (LS DR9 fluxes,
-PSF_TO_FIBER_SPECFLUX), FastSpecFit v4.0 and v3.0, CIGALE v1.2, logmass_surv of paper steps 1, 3, 4, 5
+PSF_TO_FIBER_SPECFLUX), FastSpecFit v4.0 and v3.0, CIGALE v1.2, logmass_surv of paper steps 1-5
 (11-07 corner_summary.txt), the sample medians of 11-25 case2_caveats caveats.txt.
 SEED: none.
 COMMAND: ``uv run --no-sync python experiments/2026-11-29_case1_fibre_mass/analysis.py``.
@@ -224,7 +224,7 @@ say()
 say(f"## 4. cosmology and IMF at z = {z:.5f} (mass scales as D_L^2 at fixed flux)")
 dl = {c.name: c.luminosity_distance(z).to_value(u.Mpc) for c in (WMAP9, WMAP7, Planck18)}
 say("D_L [Mpc]: " + ", ".join(f"{k} {v:.2f}" for k, v in dl.items()))
-# corner_summary.txt carries Planck18 masses (planck18_mass_shift in the 11-07 analysis.py)
+# corner_summary.txt carries Planck18 masses
 d_w7, d_p18 = 2 * dex(dl["WMAP7"] / dl["Planck18"]), 0.0
 d_h = -2 * dex(Planck18.h)
 say(f"ours (Planck18) on WMAP7: {d_w7:+.4f} dex; on Planck18: {d_p18:+.4f} dex; a mass at h = 1 "

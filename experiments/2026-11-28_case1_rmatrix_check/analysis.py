@@ -29,7 +29,6 @@ from hubersed.sps.parameter_file import WAVE_OBS
 
 TID = 39627770174637084
 LADDER = PATHS["RESULTS"] / "2026-11-07_emline_ladder_39627770174637084"
-STEMS = {3: "step3_dr1_median_cue_neff1024", 4: "step4_dr1_rmatrix_cue_neff1024"}  # as in fit.py
 DR1_NPZ = (
     PATHS["RESULTS"] / "2026-10-09_nautilus_c3k_er_broadline" / str(TID) / "resolution_matrix.npz"
 )
@@ -149,8 +148,8 @@ def core_kms(w, lam):
 
 
 # %% check 1, line-spread widths
-p3 = dict(np.load(LADDER / STEMS[3] / "predict.npz", allow_pickle=True))
-p4 = dict(np.load(LADDER / STEMS[4] / "predict.npz", allow_pickle=True))
+p3 = dict(np.load(LADDER / "step3" / "predict.npz", allow_pickle=True))
+p4 = dict(np.load(LADDER / "step4" / "predict.npz", allow_pickle=True))
 labels = list(p3["labels"])
 gas3 = float(p3["theta_ml"][labels.index("eline_sigma")])
 gas4 = float(p4["theta_ml"][labels.index("eline_sigma")])

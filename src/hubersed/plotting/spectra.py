@@ -5,10 +5,12 @@ from __future__ import annotations
 import astropy.units as u
 import matplotlib.pyplot as plt
 import numpy as np
+from astropy.constants import c
 from matplotlib.patches import Circle
 from scipy.signal import medfilt
 
 from hubersed.conversion import to_flambda
+from hubersed.plotting.style import use_apj_style
 
 DESI_FLUX_LABEL = r"$f_\lambda\ [10^{-17}\,\mathrm{erg\,s^{-1}\,cm^{-2}\,\AA^{-1}}]$"
 REST_WAVE_LABEL = r"rest wavelength [$\mathrm{\AA}$]"
@@ -41,6 +43,15 @@ ABSORPTION_LINES = {
     "Fe5270\n5335": (5267.12, 5333.61),
     "Na D": (5891.58, 5897.55),
     r"H$\alpha$": (6564.61,),
+}
+# Lines of the zoomed figures, title and rest vacuum wavelength in Angstrom; [OII] at its midpoint
+LINE_WINDOWS = {
+    r"[O\,\textsc{ii}]\,$\lambda\lambda$3726, 3729": 3728.6184,
+    r"[Ne\,\textsc{iii}]\,$\lambda$3869": 3869.9172,
+    r"H$\beta$": 4862.7629,
+    r"[O\,\textsc{iii}]\,$\lambda$5007": 5008.3137,
+    r"H$\alpha$": 6564.7229,
+    r"[N\,\textsc{ii}]\,$\lambda$6584": 6585.3687,
 }
 
 
@@ -247,8 +258,6 @@ def spectrum_figure(
         Spectrum panel, residual panel, then the extra panels.
     """
     if apj_style:
-        from hubersed.plotting.style import use_apj_style
-
         use_apj_style()
 
     n = 2 + int(extra_panels)
@@ -326,6 +335,12 @@ def add_cutout(ax, image, rect=(0.885, 0.58, 0.11, 0.34), pixscale=0.262):
     return inset
 
 
+def _step_flux(step, key):
+    """Return ``step[key]`` in DESI flux units, NaN at pixels that were not fitted."""
+    flux = to_flambda(step["wave"] * u.AA, step[key] * u.mgy).value
+    return np.where(step["mask"], flux, np.nan)
+
+
 def ladder_figure(steps, lines, *, n_median=9, fontsize=16):
     """Draw a spectrum with the model of the last step, and one residual panel per step.
 
@@ -351,10 +366,7 @@ def ladder_figure(steps, lines, *, n_median=9, fontsize=16):
     """
     top = steps[-1]
     wave, mask = top["wave"], top["mask"]
-    data, model = (
-        np.where(mask, to_flambda(wave * u.AA, top[k] * u.mgy).value, np.nan)
-        for k in ("flux", "model")
-    )
+    data = _step_flux(top, "flux")
     med = np.full(data.size, np.nan)
     med[mask] = medfilt(data[mask], n_median)
     fig, axes = spectrum_figure(
@@ -366,7 +378,14 @@ def ladder_figure(steps, lines, *, n_median=9, fontsize=16):
         data_kw={"color": "0.6", "lw": 0.6, "label": "DESI Spectrum"},
         medfilt=med,
         medfilt_kw={"lw": 0.5, "label": "Median Filter"},
-        models=[{"flux": model, "color": top["color"], "lw": 0.9, "label": "Model Fit"}],
+        models=[
+            {
+                "flux": _step_flux(top, "model"),
+                "color": top["color"],
+                "lw": 0.9,
+                "label": "Model Fit",
+            }
+        ],
     )
     for ax, s in zip(axes[1:], steps, strict=True):
         chi = residual_chi(s["flux"], s["model"], s["unc"], s["mask"])
@@ -393,4 +412,69 @@ def ladder_figure(steps, lines, *, n_median=9, fontsize=16):
     height = max((to_axes.transform(t.get_window_extent().max)[1] for t in labels), default=1.0)
     kw = {"loc": "lower center", "bbox_to_anchor": (0.5, height), "ncol": 3}
     axes[0].legend(frameon=False, fontsize=fontsize, **kw)
+    return fig, axes
+
+
+def windows_figure(steps, windows=LINE_WINDOWS, *, vmax=500.0, data_label="DESI Spectrum"):
+    """Draw the data and the model of every step around each line, with the residuals below.
+
+    Parameters
+    ----------
+    steps : list of dict
+        As in ``ladder_figure``. The data are drawn from the last step, so every step should be a
+        fit to the same data.
+    windows : dict
+        Title and rest wavelength in Angstrom of each line.
+    vmax : float
+        Half-width of the windows in km/s. The chi2/N in each panel covers the fitted pixels
+        inside it.
+    data_label : str
+        Name of the data in the legend.
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+        The figure.
+    axes : np.ndarray of matplotlib.axes.Axes
+        Flux panels in the first row, residual panels in the second, one column per line.
+    """
+    use_apj_style()
+    fig, axes = plt.subplots(
+        2,
+        len(windows),
+        figsize=(3 * len(windows), 5.4),
+        sharex="col",
+        squeeze=False,
+        gridspec_kw={"height_ratios": [3, 1.3], "hspace": 0.04, "wspace": 0.22},
+    )
+    for (top, bottom), (title, centre) in zip(axes.T, windows.items(), strict=True):
+        v = [c.to_value("km/s") * (_rest(s["wave"], s["z"]) / centre - 1) for s in steps]
+        near = [np.abs(x) < vmax + 80 for x in v]  # a little wider, so the curves reach the edges
+        top.plot(v[-1][near[-1]], _step_flux(steps[-1], "flux")[near[-1]], color="0.2", lw=1.6)
+        for s, x, n in zip(steps, v, near, strict=True):
+            chi = residual_chi(s["flux"], s["model"], s["unc"], s["mask"])
+            inside = s["mask"] & (np.abs(x) <= vmax)
+            if not inside.any():
+                continue
+            label = rf"$\chi^2/N$ = {np.mean(chi[inside] ** 2):.1f}"
+            top.plot(x[n], _step_flux(s, "model")[n], color=s["color"], lw=1.1, label=label)
+            bottom.plot(x[n], chi[n], color=s["color"], lw=0.9)
+        top.set_xlim(-vmax, vmax)
+        top.set_title(title, fontsize=14, pad=4)
+        lo, hi = top.get_ylim()
+        top.set_ylim(lo, lo + 1.35 * (hi - lo))  # room for the chi2 legend above the lines
+        top.legend(*top.get_legend_handles_labels(), frameon=False, fontsize=10, loc="upper left")
+        for level in (-2, 2):
+            bottom.axhline(level, color="0.3", ls=":", lw=0.8)
+        bottom.axhline(0, color="0.3", lw=0.6)
+        bottom.set(ylim=(-5, 5), yticks=(-4, -2, 0, 2, 4))
+        bottom.set_xlabel(r"velocity [km s$^{-1}$]", fontsize=12)
+    axes[0, 0].set_ylabel(DESI_FLUX_LABEL, fontsize=13)
+    axes[1, 0].set_ylabel(r"$\chi$", fontsize=13)
+    handles = [plt.Line2D([], [], color="0.2", lw=2, label=data_label)]
+    handles += [
+        plt.Line2D([], [], color=s["color"], lw=3, label=s.get("label", "Model Fit")) for s in steps
+    ]
+    kw = {"loc": "lower center", "bbox_to_anchor": (0.5, 0.9), "ncol": 5, "columnspacing": 1.2}
+    fig.legend(handles=handles, frameon=False, fontsize=13, handlelength=1.6, **kw)
     return fig, axes

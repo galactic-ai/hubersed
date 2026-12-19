@@ -104,7 +104,7 @@ def build(tid, step):
     """Return ([observation], model, source) of one fit. Each process builds it once."""
     lib = STEPS[step][0]
     if lib != "c3k_er":
-        z, flux, unc, good, res = library_ladder.load_data(tid, lib)
+        z, flux, unc, good, res = library_ladder.load_data(load_spectrum(tid), lib)
         sps = library_ladder.make_sps(lib, nebular=False)
         obs = library_ladder.make_obs(z, flux, unc, good, res, sps)
     else:

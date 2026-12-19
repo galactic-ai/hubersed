@@ -3,8 +3,8 @@
 QUESTION: do the step-4 broad parts take different shares of the Balmer and forbidden lines, so
 that Cue's narrow ratios in step 4 differ from its step-3 ratios, and by how much?
 HYPOTHESIS: mechanism 2, the narrow ratios Cue must match change and push gas_logz up.
-INPUTS: theta_ml of predict.npz of 2026-11-07 fit step 4 (paper step 3) and 2026-11-25 fit step 9
-(paper step 4), models rebuilt with their fit.py build(); data ratios of rmatrix_check.txt.
+INPUTS: theta_ml of predict.npz of 2026-11-07 fit steps 4 and 5 (paper steps 3 and 4), models rebuilt
+with its fit.py build(); data ratios of rmatrix_check.txt.
 SEED: none.
 COMMAND: from the repository root,
 ``PYTHONPATH=<C3K_ER fsps site>:experiments/2026-10-15_broadline_free_amplitude SPS_HOME=<fsps>
@@ -27,21 +27,8 @@ from scipy.sparse import csc_matrix
 from hubersed.paths import PATHS
 
 TID = 39627770174637084
-EXPERIMENTS = PATHS["ROOT"] / "experiments"
-FIT = {
-    3: (EXPERIMENTS / "2026-11-07_emline_ladder_39627770174637084" / "fit.py", 4),
-    4: (EXPERIMENTS / "2026-11-25_emline_masked_broad" / "fit.py", 9),
-}  # paper step to (fit.py, fit step)
-PREDICT = {
-    3: PATHS["RESULTS"]
-    / "2026-11-07_emline_ladder_39627770174637084"
-    / "step4_dr1_rmatrix_cue_neff1024"
-    / "predict.npz",
-    4: PATHS["RESULTS"]
-    / "2026-11-25_emline_masked_broad"
-    / "step9_dr1_masked_broad_neff1024"
-    / "predict.npz",
-}
+LADDER = "2026-11-07_emline_ladder_39627770174637084"
+FIT_STEP = {3: 4, 4: 5}  # paper step to fit step
 DATA_TXT = PATHS["RESULTS"] / "2026-11-28_case1_rmatrix_check" / "rmatrix_check.txt"
 OUT = PATHS["RESULTS"] / "2026-11-29_case1_broad_share"
 UNIT = 1e-17  # erg/s/cm^2
@@ -150,11 +137,11 @@ def fitted(model, obs, parts):
 
 # %% rebuild each step, predict at theta_ml and read the line fluxes
 narrow, broad, theta, inside, checks, columns = {}, {}, {}, {}, [], {}
-for step, (path, fit_step) in FIT.items():
-    fit = load(f"fit_paper_step{step}", path)
+fit = load("ladder_fit", PATHS["ROOT"] / "experiments" / LADDER / "fit.py")
+for step, fit_step in FIT_STEP.items():
     observations, model, cue = fit.build(fit_step)
     obs = observations[0]
-    d = np.load(PREDICT[step])
+    d = np.load(PATHS["RESULTS"] / LADDER / f"step{fit_step}" / "predict.npz")
     assert list(d["labels"]) == model.theta_labels(), "labels differ from the rebuilt model"
     theta[step] = dict(zip(model.theta_labels(), d["theta_ml"], strict=True))
     spec = np.asarray(model.predict(d["theta_ml"], observations, sps=cue)[0][0])
