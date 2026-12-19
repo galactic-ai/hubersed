@@ -1,7 +1,7 @@
 """Nautilus fits of the continuum outlier 39627757533007793 (issue #17).
 
-SUPERSEDED BY: experiments/2026-10-28_continuum_c3k_er_rmatrix_map.
-Continuum MAP with C3K_ER and the DR1 resolution matrix instead of C3K_HR.
+The fits are superseded. The fit.py of 2026-11-01_poco_repeats and steps 1 and 2 of
+2026-11-07_emline_ladder_39627770174637084 load its data and model functions.
 
 As 2026-09-25_nautilus_tauin_c3k_hr, with switches ``--lib``, ``--window``, ``--nebular``, ``--afe``
 and ``--degrade`` (off zeroes the library resolution, as in 2026-09-24_nautilus_tauin).

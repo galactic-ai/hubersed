@@ -1,6 +1,5 @@
 """Save the DR1 resolution matrix of one target of targets.txt.
 
-As 2026-10-29_continuum_39633433328091196_map/resolution_matrix.py, for --tid.
 COMMAND: on a compute node, through prep.slurm,
 ``<venv>/bin/python experiments/2026-11-01_poco_repeats/resolution_matrix.py --tid <TARGETID>``.
 OUTPUT: results/2026-11-01_poco_repeats/<TARGETID>/resolution_matrix.npz.
