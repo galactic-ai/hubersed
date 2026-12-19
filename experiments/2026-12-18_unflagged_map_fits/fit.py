@@ -4,6 +4,7 @@ Changes from 2026-12-17_ubersed_map_residuals: sigma_reg, tau_eq, sigma_dyn and 
 the pocoMC best fit of a quiescent or an emission-line galaxy, Powell stops when it converges, and it
 restarts once from its best point. A target with model ``stars`` takes the stars-only model of
 2026-11-01_poco_repeats instead, to check the MAP against the pocoMC best fit.
+``prep`` corrects for Milky Way dust. The step1 fits came before this and are not corrected.
 
 COMMAND: ``sbatch experiments/2026-12-18_unflagged_map_fits/fits.slurm``, which runs ``prep`` (redshift,
 flux, uncertainty and DR1 coadd R of each row of targets_<NAME>.tsv) and ``run``. A rerun fits only the
@@ -32,7 +33,7 @@ from prospect.observation.resolution import banded_to_csr
 
 from hubersed.conversion import ivar_to_maggies, to_maggies
 from hubersed.fitting.map_fits import AIR_LINES, map_fit
-from hubersed.io.desi import load_spectrum
+from hubersed.io.desi import deredden, load_spectrum
 from hubersed.mocks import seds
 from hubersed.mocks.priors import ubersed_params
 from hubersed.paths import PATHS
@@ -63,7 +64,8 @@ def prep(name, coadds):
         with fits.open(coadds / str(hpx) / f"coadd-sv3-bright-{hpx}.fits", memmap=True) as hdul:
             (row,) = np.flatnonzero(hdul["FIBERMAP"].data["TARGETID"] == tid)
             cols["res"].append(merged_resolution(hdul, row))
-        s = load_spectrum(int(tid))
+            ebv = float(hdul["FIBERMAP"].data["EBV"][row])
+        s = deredden(load_spectrum(int(tid)), ebv)
         flux = to_maggies(DESI_WAV * u.AA, s.flux).value
         ivar = ivar_to_maggies(DESI_WAV * u.AA, s.uncertainty.quantity).value
         good = np.isfinite(flux) & np.isfinite(ivar) & (ivar > 0)
