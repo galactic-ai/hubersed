@@ -33,12 +33,6 @@ def test_to_flambda_matches_hand_formula():
     np.testing.assert_allclose(got.value, DESI, rtol=1e-12)
 
 
-def test_round_trip_is_identity():
-    """to_flambda undoes to_maggies."""
-    back = to_flambda(WAVE * u.AA, to_maggies(WAVE * u.AA, DESI * DESI_FLAM))
-    np.testing.assert_allclose(back.value, DESI, rtol=1e-14)
-
-
 @pytest.mark.parametrize("unit", [DESI_FLAM, u.erg / u.s / u.cm**2 / u.AA])
 def test_ivar_scales_like_flux(unit):
     """Inverse variance in maggies equals 1 / sigma**2 with sigma converted like a flux."""

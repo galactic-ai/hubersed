@@ -9,7 +9,6 @@ import pytest
 pytestmark = [pytest.mark.fsps, pytest.mark.slow]
 
 MODULES = [
-    "hubersed.fitting.chi2",
     "hubersed.fitting.map_fits",
     "hubersed.mocks.seds",
 ]

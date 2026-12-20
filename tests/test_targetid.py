@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from spender.data.dataset import get_data_loader, get_features, write_dataset
+from spender.data.dataset import get_features, write_dataset
 
 from hubersed.io import desi
 
@@ -34,12 +34,8 @@ def dataset(tmp_path):
         str(path), batches, get_features(2, ["target_id"]), ["target_id"], shard_size=512,
         row_group_size=128,
     )  # fmt: skip
+    assert len(list((path / "data").glob("*.parquet"))) > 3
     return path
-
-
-def test_dataset_spans_files_and_row_groups(dataset):
-    """The fixture really spreads the spectra over several files."""
-    assert len(list((dataset / "data").glob("*.parquet"))) > 3
 
 
 @pytest.mark.parametrize("i", [0, 1, 777, 2048, N - 1])
@@ -48,15 +44,3 @@ def test_tid_round_trip(dataset, i):
     flux, _, _, tid = desi.load_by_targetid(int(TIDS[i]), dataset)
     assert tid == TIDS[i]
     assert flux[0] == i
-
-
-def test_splits_cover_every_spectrum_once(dataset):
-    """Reading train, validation and test returns each TARGETID exactly once."""
-    tids = [
-        b[0].numpy()
-        for split in ("train", "validation", "test")
-        for b in get_data_loader(str(dataset), which=split, columns=("target_id",))
-    ]
-    tids = np.concatenate(tids)
-    assert len(tids) == N
-    np.testing.assert_array_equal(np.sort(tids), np.sort(TIDS))

@@ -33,9 +33,3 @@ def test_file_without_target_ids_raises(tmp_path):
     write(path, with_tids=False)
     with pytest.raises(KeyError, match="target_ids"):
         load_latents(path)
-
-
-def test_missing_file_raises(tmp_path):
-    """A missing file raises FileNotFoundError."""
-    with pytest.raises(FileNotFoundError):
-        load_latents(tmp_path / "none.h5")

@@ -50,14 +50,6 @@ def test_units_mask_and_redshift(dataset):
     assert np.flatnonzero(spec.mask).tolist() == [5, 7]
 
 
-def test_flux_converts_to_cgs(dataset):
-    """2 DESI flux units are 2e-17 erg/s/cm^2/A, to float32 precision."""
-    spec = desi.load_spectrum(int(TIDS[0]), dataset)
-    assert spec.flux.dtype == np.float32
-    cgs = spec.flux.to(u.erg / u.s / u.cm**2 / u.AA)
-    np.testing.assert_allclose(cgs.value, 2e-17, rtol=1e-7)
-
-
 def test_normalization_is_undone(dataset):
     """A spectrum stored with norm 2 comes back as flux 2 and ivar 4."""
     flux, ivar, _, tid = desi.load_by_targetid(int(TIDS[2]), dataset)

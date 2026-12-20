@@ -23,9 +23,9 @@ from pathlib import Path
 
 import numpy as np
 
-from hubersed.fitting.chi2 import WAVE_OBS
 from hubersed.io.desi import load_by_targetid
 from hubersed.sps.lsf import C_KMS, desi_resolution
+from hubersed.sps.parameter_file import WAVE_OBS
 
 # alf's model wavelength range (alf_vars.f90:127-128)
 ALF_LAM_MIN, ALF_LAM_MAX = 3600.0, 11000.0

@@ -23,7 +23,6 @@ from scipy.optimize import minimize
 from scipy.signal import medfilt
 
 from hubersed.conversion import ivar_to_maggies, to_maggies
-from hubersed.fitting.chi2 import WAVE_OBS
 from hubersed.fitting.result import MapFitResult
 from hubersed.io.desi import desi_spectrum, load_spectrum
 from hubersed.plotting.sfh import sfh_figure
@@ -31,6 +30,7 @@ from hubersed.plotting.spectra import plot_residual, residual_chi, spectrum_figu
 from hubersed.sps.config import build_continuum_model, build_full_cue_model
 from hubersed.sps.lsf import C_KMS, desi_resolution
 from hubersed.sps.parameter_file import (
+    WAVE_OBS,
     build_cue_sps,
     build_obs,
     build_sps,
@@ -136,6 +136,7 @@ def map_fit(
     max_tries=400,
     tag="",
     method="Powell",
+    quantiles=False,
 ):
     """Minimize the negative log posterior from several starts and keep the best.
 
@@ -163,6 +164,10 @@ def map_fit(
         Prefix for progress lines.
     method : {"Powell", "Nelder-Mead"}, optional
         scipy ``minimize`` method.
+    quantiles : bool, optional
+        Search in the prior quantile (0 to 1) of each parameter. ``theta0``, the jitter and ``x`` of
+        the result are then quantiles. The log posterior is the same. No scipy bounds, since its
+        bounded Powell can step uphill and then stop.
 
     Returns
     -------
@@ -173,10 +178,13 @@ def map_fit(
         best converged starts.
     """
 
-    def neg(th):
+    def neg(x):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             try:
+                if quantiles and not np.all((x > 0) & (x < 1)):
+                    return 1e18
+                th = model.prior_transform(x) if quantiles else x
                 lp = lnprobfn(th, model=model, observations=obs, sps=sps, nested=False)
                 return -lp if np.isfinite(lp) else 1e18
             except Exception:
@@ -184,13 +192,13 @@ def map_fit(
 
     theta_init = model.theta.copy() if theta0 is None else np.asarray(theta0, float)
     rng = np.random.default_rng(seed)
-    scale = jitter_scale(model, theta_init, jitter_frac)
+    scale = jitter_frac if quantiles else jitter_scale(model, theta_init, jitter_frac)
 
     starts, tries = [theta_init.copy()], 0
     while len(starts) < n_seeds + 1 and tries < max_tries:
         tries += 1
-        st = theta_init + rng.normal(0.0, scale)
-        if np.isfinite(safe_lnprior(model, st)) and neg(st) < 1e17:
+        st = theta_init + rng.normal(0.0, scale, theta_init.size)
+        if (quantiles or np.isfinite(safe_lnprior(model, st))) and neg(st) < 1e17:
             starts.append(st)
 
     res = []

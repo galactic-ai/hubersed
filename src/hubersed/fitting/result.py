@@ -54,29 +54,3 @@ class MapFitResult:
     def vector(self):
         """Return theta as one array in ``labels`` order."""
         return np.concatenate([np.atleast_1d(v) for v in self.theta.values()]).astype(float)
-
-    @classmethod
-    def from_record(cls, rec):
-        """Build from a fit_one record and check it against the saved theta vector.
-
-        Parameters
-        ----------
-        rec : dict
-            Record written by ``map_fits.fit_one``.
-
-        Returns
-        -------
-        MapFitResult
-
-        Raises
-        ------
-        ValueError
-            If the labels do not match ``theta_dict``, or ``theta_dict`` does not
-            give back ``rec["theta"]``.
-        """
-        res = cls(
-            int(rec["target_id"]), float(rec["z"]), dict(rec["theta_dict"]), tuple(rec["labels"])
-        )
-        if not np.array_equal(res.vector(), np.asarray(rec["theta"], float)):
-            raise ValueError(f"TARGETID {res.target_id}: theta_dict does not match theta")
-        return res

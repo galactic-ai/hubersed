@@ -25,14 +25,6 @@ def test_parameter_names_as_labels_raise():
         MapFitResult(1, 0.1, THETA, ("logzsol", "logsfr_ratios", "gas_logu"))
 
 
-def test_record_with_other_theta_raises():
-    """from_record refuses a record whose theta vector differs from theta_dict."""
-    rec = {"target_id": 1, "z": 0.1, "theta_dict": THETA, "labels": list(LABELS)}
-    rec["theta"] = np.r_[-0.3, np.arange(9.0), -2.4]
-    with pytest.raises(ValueError, match="does not match theta"):
-        MapFitResult.from_record(rec)
-
-
 @pytest.mark.fsps
 @pytest.mark.parametrize("kind", ["fsps", "cue"])
 def test_real_model_round_trip(kind):

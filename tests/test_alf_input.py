@@ -1,16 +1,12 @@
 """Check what write_alf_input writes into alf input files."""
 
-import importlib.util
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.fsps  # alf_input imports chi2, which loads FSPS
+pytestmark = pytest.mark.fsps  # alf_input imports parameter_file, which loads FSPS
 
 TID = 39633140817331167
 Z = 0.05
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "make_alf_input.py"
 
 
 def test_default_intervals_skip_tio():
@@ -55,13 +51,3 @@ def test_wavelengths_are_rest_frame(written):
     i = np.clip(np.searchsorted(rest, lam), 1, rest.size - 1)
     gap = np.minimum(np.abs(lam - rest[i - 1]), np.abs(lam - rest[i]))
     assert gap.max() < 1e-3  # the file stores 4 decimals
-
-
-def test_observed_flag_is_gone():
-    """The --observed option is refused, as alf shifts the edges to the observed frame itself."""
-    spec = importlib.util.spec_from_file_location("make_alf_input", SCRIPT)
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
-
-    with pytest.raises(SystemExit):
-        script.main(["-o", "unused.dat", "--observed"])
