@@ -352,7 +352,7 @@ wheels = [
 [[package]]
 name = "astro-cue"
 version = "0.0.0"
-source = { git = "https://github.com/galactic-ai/cue?rev=cuejax#82ed9dc22ce7c58218635e982d8db5e2ee584f33" }
+source = { git = "https://github.com/galactic-ai/cue?rev=cuejax#ae143dc5b981e401d826b335bb1285fbfbc54d9b" }
 dependencies = [
     { name = "dill" },
     { name = "jax" },
@@ -367,8 +367,8 @@ dependencies = [
 
 [[package]]
 name = "astro-prospector"
-version = "2.0a2.dev157+gde9358912"
-source = { git = "https://github.com/galactic-ai/prospector?rev=feature%2Fcue-on-v2#de9358912c1a6f1d0db8a8666e72dc87340eab57" }
+version = "2.0a2.dev158+g985e9fcc0"
+source = { git = "https://github.com/galactic-ai/prospector?rev=feature%2Fcue-on-v2#985e9fcc08e3f691ddd2bc2382885edec6f94c1e" }
 dependencies = [
     { name = "astro-sedpy" },
     { name = "astropy" },
