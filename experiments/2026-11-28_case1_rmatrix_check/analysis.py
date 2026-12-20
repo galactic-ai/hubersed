@@ -1,7 +1,7 @@
 """Line spread and integrated line fluxes of 39627770174637084 in ladder steps 3 and 4.
 
-QUESTION: are the step 3 to 4 shifts (gas sigma 27.0 to 32.3 km/s, sigma_star 27 to 35 km/s, log U
--2.76 to -2.45, log nH 1.82 to 1.42) the expected correction from the DR1 R over the median LSF?
+QUESTION: are the step 3 to 4 shifts (gas sigma 27.0 to 32.3 km/s, sigma_star 26 to 35 km/s, log U
+-2.77 to -2.38, log nH 1.83 to 1.36) the expected correction from the DR1 R over the median LSF?
 HYPOTHESIS: none registered.
 INPUTS: resolution_matrix.npz of results/2026-10-09_nautilus_c3k_er_broadline/39627770174637084/;
 predict.npz of steps 3 and 4 in results/2026-11-07_emline_ladder_39627770174637084/.

@@ -6,7 +6,8 @@ INPUTS: step<step>/{fit.h5,predict.npz,pmc_final.state} of fit.py, the DR10 cuto
 mist2_zh.py, and the masses and dispersions of FastSpecFit v4.0 and Li+26 in data/.
 SEED: none here (posterior draws in fit.py predict, seed 0).
 COMMAND: ``SPS_HOME=<fsps> uv run --no-sync python experiments/2026-11-01_poco_repeats/analysis.py``.
-RESULT: pending the rerun on the spectrum corrected for Milky Way dust.
+RESULT: ML chi2 / n_pix is 4417.7 / 4354, 4956.6 / 4822, 4946.7 / 4822 and 4889.2 / 4822. Free
+[alpha/Fe] raises log Z by 3.94 +- 0.32. Step 4 gives [alpha/Fe] 0.20 +- 0.06 and surviving log M* 11.14.
 Assumptions: step 4 fits the recoadd, so it differs from step 3 in the data too.
 FIGURES: ladder.png, corners_case2.{pdf,png}, and the tables ladder_table.txt and corner_summary.txt.
 """

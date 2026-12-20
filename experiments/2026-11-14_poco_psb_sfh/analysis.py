@@ -5,9 +5,12 @@ HYPOTHESIS: none fixed. If both fit well, the SFH prior does not limit the fit.
 INPUTS: <model>/{fit.h5,predict.npz,pmc_final.state} of fit.py and the DR10 cutout.
 SEED: none here (posterior draws in fit.py predict, seed 0).
 COMMAND: ``SPS_HOME=<fsps> uv run --no-sync python experiments/2026-11-14_poco_psb_sfh/analysis.py``.
-RESULT: pending the rerun on the spectrum corrected for Milky Way dust.
+RESULT: both fit equally well, ML chi2 5642.6 (stochastic) and 5643.2 (psb) on 5482 pixels. Surviving
+log M* is 7.15 and 7.14, and 44% and 46% of the mass formed in the last 1.5 Gyr. log Z is
+102443.1 +- 1.6 and 102439.5 +- 0.4.
 Assumptions: no broad lines; the psb prior rejects draws with an age bin below 1 Myr, which lowers
-its log Z by about 0.35.
+its log Z by about 0.35. The log Z errors cover only the last importance sampling of pocoMC, not the
+scatter between runs.
 FIGURES: fit.png, sfh.png, corner.png and the table summary.txt.
 """
 

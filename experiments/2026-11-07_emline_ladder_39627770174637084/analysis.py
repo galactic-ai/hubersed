@@ -7,7 +7,9 @@ metallicities of 2026-11-01_poco_repeats/mist2_zh.py.
 SEED: none here (posterior draws in fit.py predict, seed 0).
 COMMAND: ``SPS_HOME=<fsps> uv run --no-sync python
 experiments/2026-11-07_emline_ladder_39627770174637084/analysis.py``.
-RESULT: pending the rerun on the spectrum corrected for Milky Way dust.
+RESULT: ML chi2 / n_pix is 10424.6 / 4448, 11930.2 / 5597, 9902.7 / 5597, 6680.4 / 5443 and
+6276.2 / 5443 for paper steps 1-5. The line model moves log Zgas from -0.75 to 0.02. Paper step 5
+gives 0.01 +- 0.02, [N/O] -0.42 +- 0.02 and surviving log M* 8.55 +- 0.03.
 Assumptions: step 6 fits the recoadd, so it differs from step 5 in the data too.
 FIGURES: ladder.png, windows.png, corners_case1_{main,all}.{pdf,png}, and the tables
 ladder_table.txt and corner_summary.txt. They use the paper numbers 1-5 for fit steps 1, 3, 4, 5

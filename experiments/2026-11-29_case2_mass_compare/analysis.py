@@ -6,11 +6,11 @@ HYPOTHESIS: registered before the run. Over SV3 bright, log M_Li - LOGMSTAR (Fas
 slope near -1 against Li+26's aperture factor log f if M is a fibre mass and near 0 if it is total;
 a slope within 0.3 of either counts as that case, anything else as unresolved.
 INPUTS: Li+26 BGS_catalog.fits (FIT_RES M, ZCAT), FastSpecFit v4.0 SV3 bright (LOGMSTAR, METADATA
-fluxes), derived.py posterior draws of paper steps 1-3 (2026-11-01_poco_repeats).
+fluxes), the fits of the four ladder steps (2026-11-01_poco_repeats).
 SEED: none.
 COMMAND: ``uv run --no-sync python experiments/2026-11-29_case2_mass_compare/analysis.py``.
-RESULT: 2026-11-29. Slope -0.81 over 252659 galaxies (-0.49 to -0.86 by redshift), so Li+26 M is a
-fibre (spectrum) mass. On its cosmology and Chabrier, our surviving mass is 11.06-11.08 against 11.00.
+RESULT: 2026-12-19. Slope -0.81 over 252659 galaxies (-0.49 to -0.86 by redshift), so Li+26 M is a
+fibre (spectrum) mass. On its cosmology and Chabrier, our surviving mass is 11.06-11.09 against 11.00.
 FIGURES: none. Tables in results/2026-11-29_case2_mass_compare/mass_compare.txt.
 Assumptions: FastSpecFit masses are total; Li+26 f is the mean of the g and r total over fibre flux
 ratios (draft.tex:609-617); whether Li+26 M is surviving or formed mass is not stated.
@@ -21,9 +21,10 @@ from pathlib import Path
 
 import astropy.units as u
 import numpy as np
-from astropy.cosmology import WMAP9, FlatLambdaCDM
+from astropy.cosmology import FlatLambdaCDM, Planck18
 from astropy.io import fits
 
+from hubersed.fitting.pocomc_fits import load_fit
 from hubersed.paths import PATHS
 
 TID = 39633332836764152
@@ -31,8 +32,13 @@ HERE = Path(__file__).resolve().parent
 OUT = PATHS["RESULTS"] / HERE.name
 LI26 = PATHS["DATA"] / "LI26_VAC" / "BGS_catalog.fits"
 FSF4 = PATHS["DATA"] / "fastspecfit_v4.0" / "fastspec-iron-sv3-bright.fits"
-DRAWS = PATHS["RESULTS"] / "2026-11-01_poco_repeats" / str(TID) / "derived"
-RUNS = {"miles": "1 MILES", "dr1": "2 C3K ER + afe + R matrix", "recoadd": "3 as 2, recoadd"}
+FITS = PATHS["RESULTS"] / "2026-11-01_poco_repeats" / str(TID)
+STEPS = {
+    1: "1 MILES",
+    2: "2 C3K ER + R matrix",
+    3: "3 C3K ER + R matrix + afe",
+    4: "4 as 3, recoadd",
+}
 # Li+26 cosmology and IMF, arXiv:2607.19162 draft.tex:237-239
 LI_COSMO = FlatLambdaCDM(H0=70, Om0=0.3)
 # Kroupa to Chabrier, as quoted in 2026-11-29_case1_fibre_mass (fmr4.tex:279-281, gswlc_v3.11.tex
@@ -121,21 +127,18 @@ k = int(np.flatnonzero(common == TID)[0]) if TID in common else None
 assert k is not None, "case-2 target not in the matched sample"
 zt = float(fs_z[i_fs][k])
 f_t = float(10 ** log_f[k])
-dl = 2 * np.log10((LI_COSMO.luminosity_distance(zt) / WMAP9.luminosity_distance(zt)).to(u.one))
+dl = 2 * np.log10((LI_COSMO.luminosity_distance(zt) / Planck18.luminosity_distance(zt)).to(u.one))
 li_t = float(np.log10(li_m[i_li][k]))
 say(f"\n## 2. {TID}, z {zt:.5f}")
 say(f"Li+26 log M {li_t:.3f}; its aperture factor f {f_t:.3f} (log {np.log10(f_t):+.3f}; g "
     f"{f_g[k]:.3f}, r {f_r[k]:.3f}); FastSpecFit LOGMSTAR {fs_m[i_fs][k]:.3f}")  # fmt: skip
-say(f"ours (WMAP9, Kroupa) to Li+26 cosmology {dl:+.4f} dex, to Chabrier {KROUPA_TO_CHABRIER[0]:+.3f} "
+say(f"ours (Planck18, Kroupa) to Li+26 cosmology {dl:+.4f} dex, to Chabrier {KROUPA_TO_CHABRIER[0]:+.3f} "
     f"to {KROUPA_TO_CHABRIER[1]:+.3f} dex")  # fmt: skip
 add = np.log10(f_t) if kind == "total" else 0.0
 say(f"comparison as {kind} mass (ours {'plus log f' if kind == 'total' else 'unscaled'}):")
-for run, label in RUNS.items():
-    dr = np.load(DRAWS / f"draws_{run}.npz")
-    fm = np.load(DRAWS / f"fsps_{run}.npz")
-    surv = dr["post_logmass_formed"] + np.log10(fm["post_mfrac"])
-    formed = dr["post_logmass_formed"]
-    for name, v in (("surviving", surv), ("formed", formed)):
+for step, label in STEPS.items():
+    draws = load_fit(FITS / f"step{step}")[2]
+    for name, v in (("surviving", draws["logmass_surv"]), ("formed", draws["logmass"])):
         q = np.percentile(v, [16, 50, 84])
         lo, hi = (q[1] + dl + add + c for c in KROUPA_TO_CHABRIER)
         say(f"  {label:28s} {name:9s} {q[1]:.3f} (-{q[1] - q[0]:.3f} +{q[2] - q[1]:.3f}) -> "
