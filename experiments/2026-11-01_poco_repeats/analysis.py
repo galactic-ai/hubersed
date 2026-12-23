@@ -6,8 +6,8 @@ INPUTS: step<step>/{fit.h5,predict.npz,pmc_final.state} of fit.py, the DR10 cuto
 mist2_zh.py, and the masses and dispersions of FastSpecFit v4.0 and Li+26 in data/.
 SEED: none here (posterior draws in fit.py predict, seed 0).
 COMMAND: ``SPS_HOME=<fsps> uv run --no-sync python experiments/2026-11-01_poco_repeats/analysis.py``.
-RESULT: ML chi2 / n_pix is 4417.7 / 4354, 4956.6 / 4822, 4946.7 / 4822 and 4889.2 / 4822. Free
-[alpha/Fe] raises log Z by 3.94 +- 0.32. Step 4 gives [alpha/Fe] 0.20 +- 0.06 and surviving log M* 11.14.
+RESULT: the ML reduced chi2 is 1.02, 1.03, 1.03 and 1.02. Free [alpha/Fe] raises log Z by 4.11 +- 0.17.
+Step 4 gives [alpha/Fe] 0.21 +- 0.06 and surviving log M* 11.15.
 Assumptions: step 4 fits the recoadd, so it differs from step 3 in the data too.
 FIGURES: ladder.png, corners_case2.{pdf,png}, and the tables ladder_table.txt and corner_summary.txt.
 """
@@ -82,7 +82,7 @@ for name in dict.fromkeys(n for d in draws for n in d.colnames):
     rows.append(f"{name} | " + " | ".join(cells))
 (OUT / "corner_summary.txt").write_text("\n".join(rows) + "\n")
 
-# %% catalogue mass and dispersion; the h convention of the FastSpecFit mass is unresolved
+# %% catalogue mass and dispersion; the FastSpecFit mass is for the whole galaxy, so it is left out
 fsf = fits.getdata(PATHS["DATA"] / "fastspecfit_v4.0/fastspec-iron-sv3-bright.fits", "SPECPHOT")
 fsf = fsf[fsf["TARGETID"] == TID][0]
 with fits.open(PATHS["DATA"] / "LI26_VAC" / "BGS_catalog.fits", memmap=True) as h:

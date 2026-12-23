@@ -8,10 +8,9 @@ INPUTS: step<step>/predict.npz of the four ladder steps in results/2026-11-01_po
 Lick feature bands from FSPS data/allindices.dat (Worthey & Ottaviani 1997), air to vacuum.
 SEED: none.
 COMMAND: ``uv run --no-sync python experiments/2026-11-25_case2_caveats/lick_residuals.py``.
-RESULT: 2026-12-19. No step leaves a measurable Mg b residual: steps 1 to 4 give +0.001, -0.009,
-+0.016 and +0.018 (+- 0.034). Fe5335 is -0.05 +- 0.02 in every step, so it does not depend on the
-library. The [alpha/Fe] preference of the fits does not come from
-the Mg b band alone.
+RESULT: 2026-12-21. No step leaves a measurable Mg b residual: steps 1 to 4 give +0.000, -0.012,
++0.026 and +0.018 (+- 0.035 or less). Fe5335 is -0.050 to -0.056 +- 0.020 in every step, so it does not
+depend on the library. The [alpha/Fe] preference of the fits does not come from the Mg b band alone.
 FIGURES: results/2026-11-25_case2_caveats/39633332836764152/lick_residuals.txt.
 """
 

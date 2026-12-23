@@ -3,7 +3,8 @@
 Step 1 uses MILES, and 2 C3K ER with the DR1 resolution matrix, both with [alpha/Fe] fixed at 0. Step 3
 is step 2 with free [alpha/Fe], and step 4 fits the recoadd with the model of step 3. The models hold
 stars and dust, no gas. The spectra are corrected for Milky Way dust. The priors are those of the
-UberSED mocks.
+UberSED mocks. The fits use more particles and MCMC steps than pocoMC's defaults, as its docs advise
+for hard problems.
 
 COMMAND: fit.slurm, which calls ``fit.py {run,predict} --step <step> --cache <ssp_cache.npz>``.
 OUTPUT: results/2026-11-01_poco_repeats/39633332836764152/step<step>/{fit.h5,predict.npz}.
@@ -92,7 +93,8 @@ if __name__ == "__main__":
     p.add_argument("--step", type=int, choices=range(1, 5), required=True)
     add_worker_options(p)
     args = p.parse_args()
-    options = dict(n_max_steps=300, save_every=2) if args.action == "run" else {}
+    options = dict(n_effective=4000, n_active=2000, n_steps=64, n_max_steps=960, save_every=1)
+    options = options if args.action == "run" else {}
     action = partial({"run": run, "predict": predict}[args.action], partial(build, args.step),
                      OUT / f"step{args.step}" / "fit.h5", **options)  # fmt: skip
     run_on_workers(action, args.cache, args.workers, args.mpi)

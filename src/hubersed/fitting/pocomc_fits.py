@@ -25,7 +25,7 @@ from hubersed.sps.ssp_cache import load_ssp_cache
 def run(build, h5, pool, **options):
     """Run pocoMC, or resume it from the newest state next to ``h5``, and write ``h5``.
 
-    ``options`` are passed on to prospector's ``fit_model``.
+    ``options`` are passed on to prospector's ``fit_model`` and replace the settings here.
     """
     observations, model, _ = build()
     h5.parent.mkdir(parents=True, exist_ok=True)
@@ -42,8 +42,8 @@ def run(build, h5, pool, **options):
         output_dir=str(h5.parent),
         output_label="pmc",
         pytorch_threads=16,  # the flow trains in the parent while the workers wait
-        **options,
     )
+    settings.update(options)
     sampling = fit_model(
         observations,
         model,
