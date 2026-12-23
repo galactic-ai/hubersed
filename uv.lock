@@ -367,8 +367,8 @@ dependencies = [
 
 [[package]]
 name = "astro-prospector"
-version = "2.0a2.dev158+g985e9fcc0"
-source = { git = "https://github.com/galactic-ai/prospector?rev=feature%2Fcue-on-v2#985e9fcc08e3f691ddd2bc2382885edec6f94c1e" }
+version = "2.0a2.dev159+gc3c4d19b6"
+source = { git = "https://github.com/galactic-ai/prospector?rev=feature%2Fcue-on-v2#c3c4d19b6a9bc7ea4e67b1e26cdd4e3a7b355162" }
 dependencies = [
     { name = "astro-sedpy" },
     { name = "astropy" },
@@ -384,11 +384,15 @@ dependencies = [
 
 [[package]]
 name = "astro-sedpy"
-version = "0.4.2.dev13+g247f2d4ee"
-source = { git = "https://github.com/Nikhil0504/sedpy?rev=247f2d4eef5e421ce282b43238f5c20ba8e5f7bf#247f2d4eef5e421ce282b43238f5c20ba8e5f7bf" }
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "astropy" },
     { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9b/4c/03f3f20f00c9d6e06edf8fd906427107970b2eb58416b8484a150f5a666a/astro_sedpy-0.5.0.tar.gz", hash = "sha256:acd01f2c7ed6ed2505e33d128bbc28c299c5fd4be77fae10f1576c314ebb45ef", size = 3799798, upload-time = "2026-12-20T03:41:27.442Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9f/24/49d7403eb9f6ee589afa45e9463022b4b8897191648d07b093c1bfe39c92/astro_sedpy-0.5.0-py3-none-any.whl", hash = "sha256:a535bdfe9e5dcf8a39e57c00e743959638d936a7cf31039ee97c8e107f6c4b9b", size = 3862020, upload-time = "2026-12-20T03:41:25.468Z" },
 ]
 
 [[package]]
@@ -1416,7 +1420,7 @@ dev = [
 requires-dist = [
     { name = "astro-cue", git = "https://github.com/galactic-ai/cue?rev=cuejax" },
     { name = "astro-prospector", git = "https://github.com/galactic-ai/prospector?rev=feature%2Fcue-on-v2" },
-    { name = "astro-sedpy", git = "https://github.com/Nikhil0504/sedpy?rev=247f2d4eef5e421ce282b43238f5c20ba8e5f7bf" },
+    { name = "astro-sedpy", specifier = ">=0.5.0" },
     { name = "astropy", specifier = ">=7.2,<8" },
     { name = "astroquery", specifier = ">=0.4.11" },
     { name = "corner", specifier = ">=2.2.3" },
