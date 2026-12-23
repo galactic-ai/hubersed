@@ -1,10 +1,10 @@
-"""Flows of the four paired latent sets, five seeds each, for the conformal outlier list.
+"""Flows of the four paired latent sets, five seeds each, and the two cuts of the outlier list.
 
 The continuum sets cont15 and cont10 get a flow q(cont); the full sets 15 and 10 get a flow
 q(full | cont) given the paired continuum latents. ``split`` pairs and scales the latents of the
 training mocks, calibration mocks and DESI, ``fit`` trains one flow of one set and seed on the gpu
 and keeps its best epoch on the stop rows, and ``score`` gives -log q of every row under each flow.
-The primary score of a row is the sum over the four sets of its five-seed mean.
+``two_stage`` flags DESI rows, by the continuum flows first and then by the lines given the continuum.
 """
 
 import h5py
@@ -170,8 +170,33 @@ def score(outdir):
                 [_score_one(outdir, name, seed, lat, sample) for seed in SEEDS]
             )
     np.savez(outdir / "scores.npz", **out)
-    primary = sum(out[f"desi_{name}"].mean(0) for name in SETS)
-    print(
-        f"DESI primary score: median {np.median(primary):.2f}, 99.9th percentile "
-        f"{np.percentile(primary, 99.9):.2f}"
-    )
+
+
+def two_stage(scores, keep):
+    """Flag DESI rows in two cuts, the continuum flows first and then the lines given the continuum.
+
+    Each cut is the 99.9th percentile of the summed five-seed scores of the calibration mocks. The
+    second cut leaves out the mocks and the DESI rows that the first one flags.
+
+    Parameters
+    ----------
+    scores : mapping
+        Arrays of scores.npz.
+    keep : numpy.ndarray
+        TARGETIDs of the sample.
+
+    Returns
+    -------
+    dict of str to numpy.ndarray
+        TARGETIDs flagged by each cut, ``continuum`` and ``lines``, highest score first.
+    """
+    cal, row = scores["mock_part"] == 2, np.isin(scores["desi_tid"], keep)
+    out = {}
+    for name, pair in (("continuum", ("cont10", "cont15")), ("lines", ("10", "15"))):
+        mock = sum(scores[f"mock_{s}"].mean(0) for s in pair)
+        desi = sum(scores[f"desi_{s}"].mean(0) for s in pair)
+        cut = np.percentile(mock[cal], 99.9)
+        flagged = np.flatnonzero(row & (desi > cut))
+        out[name] = scores["desi_tid"][flagged[np.argsort(-desi[flagged])]]
+        cal, row = cal & (mock <= cut), row & (desi <= cut)
+    return out
