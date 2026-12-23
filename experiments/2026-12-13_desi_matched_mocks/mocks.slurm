@@ -20,7 +20,7 @@ OUT=$SCRATCH/desi_matched_mocks
 mkdir -p "$OUT"
 # Fewer XLA threads per process. The SED workers also pin themselves to one core each.
 export XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
-SED_WORKERS=96  # 2.3 GB per process (one worker on the Mac), 256 GB per node
+SED_WORKERS=64  # up to 2.8 GB per process on ls6, 256 GB per node; 96 ran out of memory
 NOISE_WORKERS=$((SLURM_CPUS_ON_NODE - 2))
 git log --oneline -1
 $PY -c "import fsps, sys; lib = fsps.StellarPopulation(zcontinuous=1).libraries
