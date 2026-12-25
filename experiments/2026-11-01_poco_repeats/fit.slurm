@@ -8,9 +8,12 @@
 # data in SPS_HOME and its SSP cache in CACHE:
 # sbatch -A <account> -p <partition> -t <time> --array=2-4 \
 #     experiments/2026-11-01_poco_repeats/fit.slurm
+# Add -N 2 -n 2 to spread one fit over two nodes.
 set -euo pipefail
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+launch="" mpi=""
+if [ "$SLURM_NNODES" -gt 1 ]; then launch=ibrun mpi=--mpi; fi
 for action in run predict; do
-    taskset -c 0 .venv/bin/python experiments/2026-11-01_poco_repeats/fit.py \
-        "$action" --step "$SLURM_ARRAY_TASK_ID" --cache "$CACHE"
+    $launch taskset -c 0 .venv/bin/python experiments/2026-11-01_poco_repeats/fit.py \
+        "$action" --step "$SLURM_ARRAY_TASK_ID" --cache "$CACHE" $mpi
 done
