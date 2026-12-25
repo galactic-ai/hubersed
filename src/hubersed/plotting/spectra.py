@@ -335,6 +335,59 @@ def add_cutout(ax, image, rect=(0.885, 0.58, 0.11, 0.34), pixscale=0.262):
     return inset
 
 
+def spectrum_page(spectrum, label, image, cross=None, *, n_median=9, fontsize=16):
+    """Draw one spectrum as the top panel of ``ladder_figure``, with its image and no model.
+
+    The y axis stops at the 99.5th percentile of the flux, so strong lines run off the top. It goes
+    higher where the label (left) or the image (right) would cover the continuum.
+
+    Parameters
+    ----------
+    spectrum : specutils.Spectrum
+        Observed frame spectrum with a mask and a redshift, from ``hubersed.io.desi``.
+    label : str
+        Text of the box at the top left.
+    image : np.ndarray
+        Image for ``add_cutout``.
+    cross : str, optional
+        Colour of a cross over the whole panel. None draws no cross.
+    n_median : int
+        Width in pixels of the median filter.
+    fontsize : float
+        Size of all text.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure.
+    """
+    good, flux = ~spectrum.mask, np.where(spectrum.mask, np.nan, spectrum.flux.value)
+    median = np.full(flux.size, np.nan)
+    median[good] = medfilt(flux[good], n_median)
+    rest = spectrum.spectral_axis.value / (1 + spectrum.redshift.value)
+    fig, ax = plt.subplots(figsize=(14, 4.5))
+    data_kw = {"color": "0.6", "lw": 0.6, "label": "DESI Spectrum"}
+    median_kw = {"lw": 0.5, "label": "Median Filter"}
+    plot_spectrum(ax, rest, data=flux, data_kw=data_kw, medfilt=median, medfilt_kw=median_kw)
+    bottom = min(0, np.nanpercentile(median, 0.5))
+    left, right = np.nanpercentile(rest[good], (20, 80))
+    blue = np.nanpercentile(median[rest < left], 95) - bottom
+    red = np.nanpercentile(flux[rest > right], 95) - bottom
+    top = max(np.nanpercentile(flux, 99.5), bottom + blue / 0.8, bottom + red / 0.6)
+    ax.set(xlim=rest[good][[0, -1]], ylim=(bottom, top))
+    ax.set_xlabel(REST_WAVE_LABEL, fontsize=fontsize)
+    ax.yaxis.label.set_size(fontsize)
+    ax.tick_params(labelsize=fontsize)
+    add_cutout(ax, image, rect=(0.885, 0.64, 0.11, 0.34))
+    box = {"facecolor": "white", "edgecolor": "k", "boxstyle": "round,pad=0.25"}
+    ax.text(0.01, 0.93, label, transform=ax.transAxes, va="top", fontsize=fontsize, bbox=box)
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2, fontsize=fontsize)
+    if cross:
+        for y in ((0, 1), (1, 0)):
+            ax.plot((0, 1), y, color=cross, lw=3, transform=ax.transAxes, zorder=10)
+    return fig
+
+
 def _step_flux(step, key):
     """Return ``step[key]`` in DESI flux units, NaN at pixels that were not fitted."""
     flux = to_flambda(step["wave"] * u.AA, step[key] * u.mgy).value
